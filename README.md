@@ -4,7 +4,7 @@
 
 A shared [KiokuFlow](https://github.com/takeshy/kiokuflow) and [KiokuFlow Desktop](https://github.com/takeshy/kiokuflow-desktop) plugin for Beancount-compatible double-entry bookkeeping. Manage accounts, record transactions, and generate financial reports — all in plain text.
 
-[Japanese / 日本語](README_ja.md)
+[Japanese / 日本語](README_ja.md) · [Obsidian Desktop edition](https://github.com/takeshy/obsidian-accounting)
 
 ## Features
 

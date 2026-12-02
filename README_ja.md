@@ -4,7 +4,7 @@
 
 Beancount互換の複式簿記を行う [KiokuFlow](https://github.com/takeshy/kiokuflow)／[KiokuFlow Desktop](https://github.com/takeshy/kiokuflow-desktop)共通プラグインです。勘定科目の管理、取引の記録、財務レポートの生成をプレーンテキストで行えます。
 
-[English](README.md)
+[English](README.md) · [Obsidian Desktop 版](https://github.com/takeshy/obsidian-accounting)
 
 ## 機能
 
