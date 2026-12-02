@@ -262,7 +262,7 @@ export function generateGeneralLedger(
         t.date <= dateTo &&
         t.postings.some((p) => p.account === account)
     )
-    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   const entries: GeneralLedgerEntry[] = [];
   let runningBalance = openingBalance;
@@ -271,24 +271,20 @@ export function generateGeneralLedger(
 
   for (const txn of txns) {
     const balanced = autoBalance(txn);
-    // Sum all postings for this account in this transaction
-    let amount = 0;
+    let debit = 0;
+    let credit = 0;
     for (const p of balanced.postings) {
-      if (p.account === account && p.amount !== null && p.currency === currency) {
-        amount += p.amount;
-      }
+      if (p.account !== account || p.amount === null || p.currency !== currency) continue;
+      if (p.amount > 0) debit += p.amount;
+      else credit -= p.amount;
     }
-    if (amount === 0) continue;
-
-    // Counterpart accounts (all other accounts in this transaction)
+    if (debit === 0 && credit === 0) continue;
     const counterparts = balanced.postings
-      .filter((p) => p.account !== account)
+      .filter((p) => p.account !== account && p.currency === currency)
       .map((p) => p.account);
     const counterpart = [...new Set(counterparts)].join(", ");
 
-    const debit = amount > 0 ? amount : 0;
-    const credit = amount < 0 ? -amount : 0;
-    runningBalance += amount;
+    runningBalance += debit - credit;
     totalDebit += debit;
     totalCredit += credit;
 
@@ -333,7 +329,7 @@ export function generateSubsidiaryLedger(
         t.date <= dateTo &&
         t.payee === payee
     )
-    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   const entries: SubsidiaryLedgerEntry[] = [];
   let totalDebit = 0;
@@ -442,7 +438,7 @@ export function generateDashboardData(
   // --- Net worth trend (cumulative at end of each month) ---
   const netWorth: NetWorthPoint[] = [];
   for (const m of months) {
-    const endDate = lastDayOfMonth(m);
+    const endDate = m === dateTo.slice(0, 7) ? dateTo : lastDayOfMonth(m);
     const balances = calculateBalances(ledger, endDate);
     const byType = getBalancesByType(balances);
     const assets = sumBalances(byType.Assets, currency) || 0;

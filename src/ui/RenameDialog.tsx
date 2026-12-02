@@ -11,7 +11,7 @@ interface RenameDialogProps {
   ledger: LedgerData;
   target: RenameTarget;
   oldName: string;
-  onRename: (newLedger: LedgerData) => void;
+  onRename: (newLedger: LedgerData) => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -22,7 +22,7 @@ export function RenameDialog(props: RenameDialogProps) {
 
   const titleKey = `rename.${target}`;
 
-  function handleSubmit() {
+  async function handleSubmit() {
     if (!isValidNewName(target, newName)) {
       setError(t("rename.error.invalid"));
       return;
@@ -37,7 +37,7 @@ export function RenameDialog(props: RenameDialogProps) {
       if (!confirm(tFormat("rename.confirm", oldName, newName, result.changedCount))) {
         return;
       }
-      onRename(result.ledger);
+      if (!await onRename(result.ledger)) return;
       alert(tFormat("rename.success", result.changedCount));
       onClose();
     } catch (e) {

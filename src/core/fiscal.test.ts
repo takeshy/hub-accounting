@@ -159,3 +159,21 @@ describe("carryForward", () => {
     expect(newLedger.accounts.length).toBe(empty.accounts.length);
   });
 });
+
+it("carries all currencies through year end and closes profit into opening capital once", () => {
+  let ledger = createEmptyLedger("JPY");
+  for (const [date, amount, currency] of [
+    ["2024-12-31", 100, "JPY"], ["2024-12-31", 2.75, "USD"], ["2025-01-01", 500, "JPY"],
+  ] as const) {
+    ledger = addTransaction(ledger, {
+      date, flag: "*", narration: "Sale", tags: [], links: [],
+      postings: [{ account: "Assets:Cash", amount, currency }, { account: "Income:Salary", amount: -amount, currency }],
+    });
+  }
+  const carried = calculateBalances(carryForward(ledger, 2025, 1, "JPY"));
+  expect(carried).toEqual([
+    { account: "Assets:Cash", balances: { JPY: 100, USD: 2.75 } },
+    { account: "Equity:OpeningCapital", balances: { JPY: -100, USD: -2.75 } },
+  ]);
+  expect(getFiscalYearFileName(2025, "")).toBe("2025.beancount");
+});

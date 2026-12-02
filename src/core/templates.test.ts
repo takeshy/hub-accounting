@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { getDefaultTemplates, buildPostings, applyTemplate, parseArgs } from "./templates";
 import { JournalTemplate, AccountingSettings, DEFAULT_SETTINGS } from "../types";
 import { createEmptyLedger } from "./ledger";
@@ -184,10 +184,15 @@ describe("applyTemplate", () => {
     expect(ledger!.transactions[0].narration).toBe("A社からの入金");
   });
 
-  it("sets the date to today", () => {
-    const { ledger } = applyTemplate(salesTemplate, "10000", makeCtx());
-    const today = new Date().toISOString().slice(0, 10);
-    expect(ledger!.transactions[0].date).toBe(today);
+  it("uses the local calendar day shortly after midnight", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2025, 3, 1, 0, 15));
+      const { ledger } = applyTemplate(salesTemplate, "10000", makeCtx());
+      expect(ledger!.transactions[0].date).toBe("2025-04-01");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("preserves payee from template", () => {

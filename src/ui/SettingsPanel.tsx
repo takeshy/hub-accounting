@@ -4,7 +4,7 @@
 
 import * as React from "react";
 import { t, setLanguage } from "../i18n";
-import { setState, useStore } from "../store";
+import { setState } from "../store";
 import { AccountingSettings, DEFAULT_SETTINGS } from "../types";
 
 interface PluginAPI {
@@ -39,6 +39,10 @@ export function SettingsPanel(props: SettingsPanelProps) {
   }, []);
 
   async function handleSave() {
+    if (!/^[A-Z][A-Z0-9]*$/.test(settings.defaultCurrency)) {
+      alert(t("settings.invalidCurrency"));
+      return;
+    }
     await props.api.storage.set("accountingSettings", settings);
     setState({ settings });
   }

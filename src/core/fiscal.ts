@@ -3,20 +3,16 @@
  */
 
 import { LedgerData, Account, Directive } from "../types";
-import { uid } from "../format";
+import { uid, localDate } from "../format";
 import {
   calculateBalances,
   getBalancesByType,
-  sumBalances,
-  createEmptyLedger,
   refreshErrors,
 } from "./ledger";
 
 /** Get the fiscal year for a given date */
 export function getFiscalYear(date: string, startMonth: number): number {
-  const d = new Date(date);
-  const month = d.getMonth() + 1; // 1-12
-  const year = d.getFullYear();
+  const [year, month] = date.split("-").map(Number);
   // If before the start month, it belongs to the previous fiscal year
   return month < startMonth ? year - 1 : year;
 }
@@ -31,8 +27,8 @@ export function getFiscalYearRange(
 
   // End is the last day of the month before startMonth in the next year
   // (or same year if startMonth is 1)
-  let endYear = startMonth === 1 ? year : year + 1;
-  let endMonth = startMonth === 1 ? 12 : startMonth - 1;
+  const endYear = startMonth === 1 ? year : year + 1;
+  const endMonth = startMonth === 1 ? 12 : startMonth - 1;
   const lastDay = new Date(endYear, endMonth, 0).getDate();
   const em = String(endMonth).padStart(2, "0");
   const end = `${endYear}-${em}-${String(lastDay).padStart(2, "0")}`;
@@ -40,9 +36,15 @@ export function getFiscalYearRange(
   return { start, end };
 }
 
+export function ledgerFiscalYear(fileName: string, ledger: LedgerData | null, startMonth: number): number {
+  const year = fileName.match(/(?:^|\/)(\d{4})\.(?:beancount|bean|ledger)$/i)?.[1];
+  return year ? Number(year) : getFiscalYear(ledger?.transactions[0]?.date ?? localDate(), startMonth);
+}
+
 /** Get the file name for a fiscal year */
 export function getFiscalYearFileName(year: number, directory: string): string {
-  return `${directory}/${year}.beancount`;
+  const folder = directory.trim().replace(/^\/+|\/+$/g, "");
+  return folder ? `${folder}/${year}.beancount` : `${year}.beancount`;
 }
 
 /**
@@ -58,30 +60,33 @@ export function carryForward(
   currency: string
 ): LedgerData {
   const { start } = getFiscalYearRange(newYear, startMonth);
-  const balances = calculateBalances(oldLedger);
+  const { end } = getFiscalYearRange(newYear - 1, startMonth);
+  const balances = calculateBalances(oldLedger, end);
   const byType = getBalancesByType(balances);
-
-  // Calculate net income (Income - Expenses) to add to Equity
-  const totalIncome = -sumBalances(byType.Income, currency) || 0;
-  const totalExpenses = sumBalances(byType.Expenses, currency) || 0;
-  const netIncome = totalIncome - totalExpenses;
+  const currencies = [...new Set([currency, ...balances.flatMap((ab) => Object.keys(ab.balances))])];
 
   // Reuse accounts from old ledger
-  const accounts: Account[] = oldLedger.accounts.map((a) => ({
-    ...a,
-    openDate: start,
-    closeDate: undefined,
-  }));
+  const nonzero = new Set(balances.filter((b) => Object.values(b.balances).some((v) => v !== 0)).map((b) => b.account));
+  const accounts: Account[] = oldLedger.accounts
+    .filter((a) => !a.closeDate || a.closeDate >= start || nonzero.has(a.name))
+    .map((a) => ({
+      ...a,
+      openDate: a.openDate > start ? a.openDate : start,
+      closeDate: a.closeDate && a.closeDate >= start ? a.closeDate : undefined,
+    }));
 
   // Ensure Equity:OpeningCapital exists
   const equityAccount = "Equity:OpeningCapital";
-  if (!accounts.find((a) => a.name === equityAccount)) {
+  const capital = accounts.find((a) => a.name === equityAccount);
+  if (!capital) {
     accounts.push({
       name: equityAccount,
       type: "Equity",
       openDate: start,
-      currencies: [currency],
+      currencies,
     });
+  } else if (capital.currencies.length) {
+    capital.currencies = [...new Set([...capital.currencies, ...currencies])];
   }
 
   const directives: Directive[] = [
@@ -96,63 +101,36 @@ export function carryForward(
     ),
   ];
 
+  for (const account of accounts) {
+    if (account.closeDate) directives.push({ type: "close", date: account.closeDate, account: account.name });
+  }
+
   // Build opening balance transactions
   const transactions: LedgerData["transactions"] = [];
 
   // Carry forward each Asset/Liability/Equity account balance
   for (const type of ["Assets", "Liabilities", "Equity"] as const) {
     for (const ab of byType[type]) {
-      const amount = ab.balances[currency] || 0;
-      if (amount === 0) continue;
-
-      const txn = {
-        id: uid(),
-        date: start,
-        flag: "*" as const,
-        narration: `繰越 ${ab.account}`,
-        postings: [
-          { account: ab.account, amount, currency },
-          { account: equityAccount, amount: -amount, currency },
-        ],
-        tags: ["carry-forward"],
-        links: [],
-      };
-      transactions.push(txn);
-      directives.push({ type: "transaction", data: txn });
+      // The balancing legs already close the year's income into opening capital.
+      if (ab.account === equityAccount) continue;
+      for (const [unit, amount] of Object.entries(ab.balances)) {
+        if (amount === 0) continue;
+        const txn = {
+          id: uid(),
+          date: start,
+          flag: "*" as const,
+          narration: `繰越 ${ab.account}`,
+          postings: [
+            { account: ab.account, amount, currency: unit },
+            { account: equityAccount, amount: -amount, currency: unit },
+          ],
+          tags: ["carry-forward"],
+          links: [],
+        };
+        transactions.push(txn);
+        directives.push({ type: "transaction", data: txn });
+      }
     }
-  }
-
-  // Transfer net income (Income - Expenses) to Equity:OpeningCapital
-  if (netIncome !== 0) {
-    const txn = {
-      id: uid(),
-      date: start,
-      flag: "*" as const,
-      narration: "当期純利益の振替",
-      postings: [
-        { account: equityAccount, amount: -netIncome, currency },
-        { account: "Equity:RetainedEarnings", amount: netIncome, currency },
-      ],
-      tags: ["carry-forward"],
-      links: [],
-    };
-    // Ensure RetainedEarnings account exists
-    if (!accounts.find((a) => a.name === "Equity:RetainedEarnings")) {
-      accounts.push({
-        name: "Equity:RetainedEarnings",
-        type: "Equity",
-        openDate: start,
-        currencies: [currency],
-      });
-      directives.push({
-        type: "open",
-        date: start,
-        account: "Equity:RetainedEarnings",
-        currencies: [currency],
-      });
-    }
-    transactions.push(txn);
-    directives.push({ type: "transaction", data: txn });
   }
 
   return refreshErrors({

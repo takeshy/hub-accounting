@@ -91,7 +91,7 @@ export function isValidAccountName(name: string): boolean {
 
   for (const part of parts) {
     if (!part) return false;
-    if (!/^[A-Z][A-Za-z0-9_-]*$/.test(part)) return false;
+    if (!/^[\p{Lu}\p{Lo}][\p{L}\p{N}_-]*$/u.test(part)) return false;
   }
   return true;
 }

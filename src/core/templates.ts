@@ -5,6 +5,7 @@
  * This module has no dependency on store.ts or React so it can be tested standalone.
  */
 
+import { localDate } from "../format";
 import { JournalTemplate, TemplatePosting, Transaction, Posting, LedgerData, AccountingSettings } from "../types";
 import { addTransaction, autoBalance, isBalanced } from "./ledger";
 import { t } from "../i18n";
@@ -200,7 +201,7 @@ export function applyTemplate(
     settings.decimalPlaces,
   );
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDate();
   const txnData: Omit<Transaction, "id"> = {
     date: today,
     flag: "*",

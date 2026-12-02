@@ -512,3 +512,20 @@ describe("processPadDirectives", () => {
     expect(isBalanced(result.transactions[0])).toBe(true);
   });
 });
+
+it("recalculates pad per currency without writing synthetic transactions into the source", () => {
+  const ledger: LedgerData = {
+    ...createEmptyLedger("JPY"),
+    directives: [
+      { type: "pad", date: "2025-01-01", account: "Assets:Cash", padAccount: "Equity:Opening-Balances" },
+      { type: "balance", date: "2025-01-02", account: "Assets:Cash", currency: "USD", amount: 5.5 },
+      { type: "balance", date: "2025-01-02", account: "Assets:Cash", currency: "JPY", amount: 1000 },
+    ],
+  };
+  const result = refreshErrors(refreshErrors(ledger));
+  expect(result.errors).toEqual([]);
+  expect(result.transactions).toHaveLength(2);
+  expect(result.directives).toHaveLength(3);
+  expect(calculateBalances(result)[0].balances).toEqual({ USD: 5.5, JPY: 1000 });
+  expect(isBalanced({ postings: [] })).toBe(false);
+});

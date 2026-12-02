@@ -4,7 +4,10 @@
 
 import * as React from "react";
 import { t, tFormat, tAccount, setLanguage } from "../i18n";
-import { setState, useStore, registerSaveFn } from "../store";
+import {
+  assertReadable, closeLedger, createLedgerFile, displayDate, getState, LedgerFiles,
+  openLedger, saveLedger, setState, showError, useSelectedLedger, useStore,
+} from "../store";
 import {
   Transaction,
   Posting,
@@ -12,17 +15,14 @@ import {
   AccountType,
   ACCOUNT_TYPES,
   LedgerData,
-  AccountingSettings,
   LedgerError,
-  DEFAULT_SETTINGS,
   TaxCategory,
   TransactionMetadataEntry,
   JournalTemplate,
   TemplatePosting,
   TAX_CATEGORIES,
 } from "../types";
-import { formatNum } from "../format";
-import { parse } from "../core/parser";
+import { formatNum, localDate } from "../format";
 import { format } from "../core/formatter";
 import {
   addTransaction,
@@ -35,14 +35,14 @@ import {
 } from "../core/ledger";
 import { exportFreeeCSV } from "../core/csv";
 import { exportToGoogleSheets, SheetsAPI } from "../core/sheets";
-import { getFiscalYear, getFiscalYearFileName, getFiscalYearRange, carryForward } from "../core/fiscal";
+import { ledgerFiscalYear, getFiscalYear, getFiscalYearFileName, getFiscalYearRange, carryForward } from "../core/fiscal";
 import { CsvImportDialog } from "./CsvImportDialog";
 import { getDefaultTemplates, buildPostings, parseArgs } from "../core/templates";
 import { autoBalance } from "../core/ledger";
 import { AutocompleteInput } from "./AutocompleteInput";
 import { RenameDialog } from "./RenameDialog";
 import { collectPayees, collectNarrations } from "../core/completion";
-import { RenameTarget } from "../core/rename";
+import { isValidAccountName, RenameTarget } from "../core/rename";
 import { formatLedgerErrorMessage } from "../core/diagnostics";
 
 interface PluginAPI {
@@ -50,12 +50,7 @@ interface PluginAPI {
     get(key: string): Promise<unknown>;
     set(key: string, value: unknown): Promise<void>;
   };
-  drive: {
-    createFile(name: string, content: string): Promise<{ id: string; name: string }>;
-    updateFile(id: string, content: string): Promise<void>;
-    readFile(id: string): Promise<string>;
-    listFiles(folder?: string): Promise<Array<{ id: string; name: string }>>;
-  };
+  drive: LedgerFiles;
   sheets?: SheetsAPI;
   gemini?: {
     chat(
@@ -90,18 +85,19 @@ export function LedgerPanel(props: LedgerPanelProps) {
   const { api } = props;
   const store = useStore();
   const [view, setView] = React.useState<PanelView>("main");
-  const [settings, setSettings] = React.useState<AccountingSettings>(DEFAULT_SETTINGS);
+  const { ledger, settings, fileId, fileName } = store;
+  const creating = React.useRef(false);
 
   // Transaction form state
-  const [txnDate, setTxnDate] = React.useState(new Date().toISOString().slice(0, 10));
+  const [txnDate, setTxnDate] = React.useState(localDate());
   const [txnPayee, setTxnPayee] = React.useState("");
   const [txnNarration, setTxnNarration] = React.useState("");
   const [txnFlag, setTxnFlag] = React.useState<"*" | "!">("*");
   const [txnNote, setTxnNote] = React.useState("");
   const [txnDocument, setTxnDocument] = React.useState("");
 
-  interface PostingEntry { account: string; amount: number | null; taxCategory?: TaxCategory }
-  const emptyEntry = (): PostingEntry => ({ account: "", amount: null });
+  interface PostingEntry extends Posting { originalIndex?: number }
+  const emptyEntry = (): PostingEntry => ({ account: "", amount: null, currency: "" });
   const [debitEntries, setDebitEntries] = React.useState<PostingEntry[]>([emptyEntry()]);
   const [creditEntries, setCreditEntries] = React.useState<PostingEntry[]>([emptyEntry()]);
   const [showAllAccounts, setShowAllAccounts] = React.useState(false);
@@ -140,9 +136,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
   const [renameTarget, setRenameTarget] = React.useState<{ target: RenameTarget; oldName: string } | null>(null);
 
   // Fiscal year state
-  const [currentFiscalYear, setCurrentFiscalYear] = React.useState<number>(
-    getFiscalYear(new Date().toISOString().slice(0, 10), settings.fiscalYearStartMonth)
-  );
+  const currentFiscalYear = ledgerFiscalYear(fileName, ledger, settings.fiscalYearStartMonth);
   const [availableYears, setAvailableYears] = React.useState<{ year: number; fileId: string }[]>([]);
 
   // Editing transaction ID (set from MainView's edit button)
@@ -153,7 +147,10 @@ export function LedgerPanel(props: LedgerPanelProps) {
     const txnId = store.editingTxnId;
     if (!txnId || !ledger) return;
     const txn = ledger.transactions.find((t) => t.id === txnId);
-    if (!txn) return;
+    if (!txn || txn.generatedPad) {
+      setState({ editingTxnId: null });
+      return;
+    }
 
     setEditingId(txnId);
     setTxnDate(txn.date);
@@ -165,26 +162,28 @@ export function LedgerPanel(props: LedgerPanelProps) {
 
     const debits: PostingEntry[] = [];
     const credits: PostingEntry[] = [];
-    for (const p of txn.postings) {
-      if (p.amount !== null && p.amount < 0) {
-        credits.push({ account: p.account, amount: Math.abs(p.amount), taxCategory: p.taxCategory });
-      } else {
-        debits.push({ account: p.account, amount: p.amount, taxCategory: p.taxCategory });
-      }
-    }
+    const resolved = autoBalance(txn);
+    txn.postings.forEach((p, index) => {
+      const credit = (resolved.postings[index].amount ?? 0) < 0;
+      (credit ? credits : debits).push({
+        ...p,
+        originalIndex: index,
+        amount: p.amount === null ? null : Math.abs(p.amount),
+      });
+    });
     setDebitEntries(debits.length > 0 ? debits : [emptyEntry()]);
     setCreditEntries(credits.length > 0 ? credits : [emptyEntry()]);
     setView("addTransaction");
     setState({ editingTxnId: null });
-  }, [store.editingTxnId]);
+  }, [store.editingTxnId, ledger]);
 
   // Account form state
   const [accName, setAccName] = React.useState("");
   const [accType, setAccType] = React.useState<AccountType>("Expenses");
-  const [accDate, setAccDate] = React.useState(new Date().toISOString().slice(0, 10));
+  const [accDate, setAccDate] = React.useState(localDate());
 
   // Balance assertion form state
-  const [balanceDate, setBalanceDate] = React.useState(new Date().toISOString().slice(0, 10));
+  const [balanceDate, setBalanceDate] = React.useState(localDate());
   const [balanceAccount, setBalanceAccount] = React.useState("");
   const [balanceAmount, setBalanceAmount] = React.useState("");
   const [balanceCurrency, setBalanceCurrency] = React.useState(settings.defaultCurrency);
@@ -199,65 +198,45 @@ export function LedgerPanel(props: LedgerPanelProps) {
     if (props.language) setLanguage(props.language);
   }, [props.language]);
 
-  // Load settings once
-  React.useEffect(() => {
-    (async () => {
-      const saved = (await api.storage.get("accountingSettings")) as Partial<AccountingSettings> | null;
-      if (saved) {
-        const merged = { ...DEFAULT_SETTINGS, ...saved };
-        setSettings(merged);
-        setState({ settings: merged });
-      }
-    })();
-  }, []);
+  useSelectedLedger(api.drive, props.fileId, props.fileName, props.fileContent);
+  const previousDirectory = React.useRef<string | undefined>(undefined);
+  const selectedByHost = !!props.fileId && /\.(bean|beancount|ledger)$/i.test(props.fileName ?? "");
 
-  // Track the file ID of the current ledger file
-  const fileIdRef = React.useRef<string | null>(props.fileId || null);
-
-  // Load ledger from file content (when opened via FileTree)
   React.useEffect(() => {
-    if (props.fileContent) {
-      if (props.fileId) fileIdRef.current = props.fileId;
-      const ledger = refreshErrors(parse(props.fileContent));
-      setState({ ledger, fileName: props.fileName || "ledger.beancount" });
+    if (!store.settingsReady) return;
+    let cancelled = false;
+    const directory = settings.directory.trim().replace(/^\/+|\/+$/g, "");
+    const prefix = directory ? directory + "/" : "";
+    if (!selectedByHost && previousDirectory.current !== undefined && previousDirectory.current !== directory) {
+      closeLedger();
+      setAvailableYears([]);
     }
-  }, [props.fileContent, props.fileName]);
+    previousDirectory.current = directory;
+    void (async () => {
+      const files = api.drive.searchFiles ? await api.drive.searchFiles(".beancount") : await api.drive.listFiles(directory || undefined);
+      if (cancelled) return;
+      const years = files.flatMap((file) => {
+        if (!file.name.startsWith(prefix)) return [];
+        const match = file.name.slice(prefix.length).match(/^(\d{4})\.beancount$/);
+        return match ? [{ year: Number(match[1]), fileId: file.id }] : [];
+      }).sort((a, b) => b.year - a.year);
+      setAvailableYears(years);
+      if (selectedByHost || getState().fileId || !years.length) return;
+      const year = getFiscalYear(localDate(), settings.fiscalYearStartMonth);
+      const target = years.find((item) => item.year === year) ?? years[0];
+      await openLedger(api.drive, target.fileId, getFiscalYearFileName(target.year, directory));
+    })().catch(showError);
+    return () => { cancelled = true; };
+  }, [api.drive, selectedByHost, store.settingsReady, settings.directory, settings.fiscalYearStartMonth]);
 
-  // Scan all drive files for .beancount files in our directory
   React.useEffect(() => {
-    if (props.fileContent) return;
-    (async () => {
-      try {
-        const dir = settings.directory;
-        const prefix = dir ? `${dir}/` : "";
-        const allFiles = await api.drive.listFiles();
-        const years: { year: number; fileId: string }[] = [];
-        for (const f of allFiles) {
-          // Match "accounting/2026.beancount" or "2026.beancount"
-          const name = f.name;
-          const match = name.match(new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\d{4})\\.beancount$`));
-          if (match) {
-            years.push({ year: Number(match[1]), fileId: f.id });
-          }
-        }
-        if (years.length === 0) return;
-        years.sort((a, b) => b.year - a.year);
-        setAvailableYears(years);
-
-        const thisYear = getFiscalYear(new Date().toISOString().slice(0, 10), settings.fiscalYearStartMonth);
-        const target = years.find((y) => y.year === thisYear) || years[0];
-        fileIdRef.current = target.fileId;
-        setCurrentFiscalYear(target.year);
-        const content = await api.drive.readFile(target.fileId);
-        const ledger = refreshErrors(parse(content));
-        setState({ ledger, fileName: `${target.year}.beancount` });
-      } catch {
-        // no files found
-      }
-    })();
-  }, []);
-
-  const ledger = store.ledger;
+    setView("main");
+    setEditingId(null);
+    setEditingBalanceIndex(null);
+    setShowImport(false);
+    setRenameTarget(null);
+    setShowAiModal(false);
+  }, [fileId]);
 
   function getTransactionMetadata(metadata: TransactionMetadataEntry[] | undefined, key: string): string {
     return metadata?.find((m) => m.entry[0] === key)?.entry[1] ?? "";
@@ -268,6 +247,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
     note: string,
     document: string
   ): TransactionMetadataEntry[] | undefined {
+    if (note === getTransactionMetadata(metadata, "note") && document === getTransactionMetadata(metadata, "document")) return metadata;
     const next = (metadata ?? []).filter((m) => m.entry[0] !== "note" && m.entry[0] !== "document");
     if (note.trim()) next.unshift({ entry: ["note", note.trim()], postingIndex: 0 });
     if (document.trim()) next.unshift({ entry: ["document", document.trim()], postingIndex: 0 });
@@ -277,36 +257,45 @@ export function LedgerPanel(props: LedgerPanelProps) {
   const openGeneralLedger = React.useCallback((accountName: string) => {
     const fy = getFiscalYearRange(currentFiscalYear, settings.fiscalYearStartMonth);
     setState({ activeReport: "general_ledger", filterAccount: accountName, filterDateFrom: fy.start, filterDateTo: fy.end, filterQuery: "" });
-    if (fileIdRef.current) {
-      api.selectFile?.(fileIdRef.current, `${currentFiscalYear}.beancount`);
+    if (fileId) {
+      api.selectFile?.(fileId, fileName);
     }
-  }, [api, currentFiscalYear, settings.fiscalYearStartMonth]);
+  }, [api, fileId, fileName, currentFiscalYear, settings.fiscalYearStartMonth]);
 
   async function handleNewLedger() {
     const template = settings.defaultCurrency === "JPY" ? "japan_sole_proprietor" : "default";
     const newLedger = createEmptyLedger(settings.defaultCurrency, template);
-    const text = format(newLedger, settings.decimalPlaces);
-    const year = getFiscalYear(new Date().toISOString().slice(0, 10), settings.fiscalYearStartMonth);
-    const fileName = getFiscalYearFileName(year, settings.directory);
-    const file = await api.drive.createFile(fileName, text);
-    fileIdRef.current = file.id;
-    setCurrentFiscalYear(year);
-    setAvailableYears((prev) => [...prev, { year, fileId: file.id }].sort((a, b) => b.year - a.year));
-    setState({ ledger: newLedger, fileName: `${year}.beancount` });
+    await createYear(getFiscalYear(localDate(), settings.fiscalYearStartMonth), newLedger);
   }
 
-  const saveLedger = React.useCallback(async (l: LedgerData) => {
-    const text = format(l, settings.decimalPlaces);
-    if (fileIdRef.current) {
-      await api.drive.updateFile(fileIdRef.current, text);
-    } else {
-      const file = await api.drive.createFile("ledger.beancount", text);
-      fileIdRef.current = file.id;
+  async function createYear(year: number, data: LedgerData) {
+    if (creating.current || !store.settingsReady) return;
+    creating.current = true;
+    try {
+      const path = getFiscalYearFileName(year, settings.directory);
+      assertReadable(ledger);
+      const text = format(data, settings.decimalPlaces);
+      const file = await createLedgerFile(api.drive, path, text);
+      await openLedger(api.drive, file.id, path, text);
+      setAvailableYears((prev) => [...prev, { year, fileId: file.id }].sort((a, b) => b.year - a.year));
+      api.selectFile?.(file.id, file.name);
+    } catch (error) {
+      showError(error);
+    } finally {
+      creating.current = false;
     }
-  }, [settings.decimalPlaces, api.drive]);
+  }
 
-  // Register save function so MainView can also trigger saves
-  React.useEffect(() => { registerSaveFn(saveLedger); }, [saveLedger]);
+  async function persist(updated: LedgerData): Promise<boolean> {
+    if (!ledger) return false;
+    try {
+      await saveLedger(ledger, updated);
+      return true;
+    } catch (error) {
+      showError(error);
+      return false;
+    }
+  }
 
   /** Check if an account is Income or Expenses (tax-relevant) */
   function isTaxRelevantAccount(accountName: string): boolean {
@@ -322,7 +311,6 @@ export function LedgerPanel(props: LedgerPanelProps) {
     value: string
   ) {
     const setter = side === "debit" ? setDebitEntries : setCreditEntries;
-    const otherSetter = side === "debit" ? setCreditEntries : setDebitEntries;
     const otherEntries = side === "debit" ? creditEntries : debitEntries;
     setter((prev) => {
       const next = [...prev];
@@ -357,24 +345,27 @@ export function LedgerPanel(props: LedgerPanelProps) {
     setter((prev) => prev.length <= 1 ? prev : prev.filter((_, i) => i !== idx));
   }
 
-  function handleSubmitTransaction() {
+  async function handleSubmitTransaction() {
     if (!ledger) return;
 
-    const cur = settings.defaultCurrency;
-    const postings: Posting[] = [
-      ...debitEntries.filter((e) => e.account).map((e) => ({
-        account: e.account,
-        amount: e.amount,
-        currency: cur,
-        ...(e.taxCategory ? { taxCategory: e.taxCategory } : {}),
-      })),
-      ...creditEntries.filter((e) => e.account).map((e) => ({
-        account: e.account,
-        amount: e.amount !== null ? -Math.abs(e.amount) : null,
-        currency: cur,
-        ...(e.taxCategory ? { taxCategory: e.taxCategory } : {}),
-      })),
-    ];
+    const original = ledger.transactions.find((t) => t.id === editingId);
+    if (editingId && !original) return showError(t("file.changed"));
+    const entries = [
+      ...debitEntries.map((entry) => ({ entry, sign: 1 })),
+      ...creditEntries.map((entry) => ({ entry, sign: -1 })),
+    ].filter(({ entry }) => entry.account)
+      .sort((a, b) => (a.entry.originalIndex ?? Infinity) - (b.entry.originalIndex ?? Infinity));
+    const postings: Posting[] = entries.map(({ entry, sign }) => {
+      const { originalIndex: _index, ...posting } = entry;
+      return {
+        ...posting,
+        amount: posting.amount === null ? null : sign * Math.abs(posting.amount),
+        currency: posting.currency || settings.defaultCurrency,
+      };
+    });
+    if (!txnDate || postings.some((p) => !ledger.accounts.some((a) => a.name === p.account))) {
+      return showError(t("txn.invalid"));
+    }
 
     const txn: Omit<Transaction, "id"> = {
       date: txnDate,
@@ -382,9 +373,9 @@ export function LedgerPanel(props: LedgerPanelProps) {
       payee: txnPayee || undefined,
       narration: txnNarration,
       postings,
-      tags: [],
-      links: [],
-      metadata: mergeTransactionMetadata(editingId ? ledger.transactions.find((t) => t.id === editingId)?.metadata : undefined, txnNote, txnDocument),
+      tags: original?.tags ?? [],
+      links: original?.links ?? [],
+      metadata: mergeTransactionMetadata(original?.metadata, txnNote, txnDocument),
     };
 
     if (!isBalanced(txn)) {
@@ -398,8 +389,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
     } else {
       newLedger = addTransaction(ledger, txn);
     }
-    setState({ ledger: newLedger });
-    saveLedger(newLedger);
+    if (!await persist(newLedger)) return;
 
     // Reset form
     setEditingId(null);
@@ -422,7 +412,8 @@ export function LedgerPanel(props: LedgerPanelProps) {
   }
 
   function renderPostingGroup(side: "debit" | "credit", label: string, entries: PostingEntry[]) {
-    const accounts = accountsForSide(side);
+    const allowed = new Set(accountsForSide(side));
+    const accounts = ledger!.accounts.filter((a) => allowed.has(a) || entries.some((e) => e.account === a.name));
     return (
       <div>
         <h4>{label}</h4>
@@ -475,10 +466,11 @@ export function LedgerPanel(props: LedgerPanelProps) {
     );
   }
 
-  function handleSubmitAccount() {
+  async function handleSubmitAccount() {
     if (!ledger || !accName) return;
 
     const fullName = `${accType}:${accName}`;
+    if (!accDate || !isValidAccountName(fullName)) return showError(t("rename.error.invalid"));
     const account: Account = {
       name: fullName,
       type: accType,
@@ -487,14 +479,13 @@ export function LedgerPanel(props: LedgerPanelProps) {
     };
 
     const newLedger = addAccount(ledger, account);
-    setState({ ledger: newLedger });
-    saveLedger(newLedger);
+    if (!await persist(newLedger)) return;
     setAccName("");
     setView("main");
   }
 
-  function handleSubmitBalance() {
-    if (!ledger || !balanceAccount || balanceAmount === "") return;
+  async function handleSubmitBalance() {
+    if (!balanceDate || !ledger || !balanceAccount || balanceAmount === "") return;
     const amount = Number(balanceAmount);
     if (!Number.isFinite(amount)) return;
 
@@ -511,8 +502,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
         ...ledger,
         directives: ledger.directives.map((dir, i) => i === editingBalanceIndex ? balanceDirective : dir),
       });
-    setState({ ledger: newLedger });
-    saveLedger(newLedger);
+    if (!await persist(newLedger)) return;
     setBalanceAmount("");
     setEditingBalanceIndex(null);
     setView("main");
@@ -594,35 +584,24 @@ export function LedgerPanel(props: LedgerPanelProps) {
   async function handleSwitchYear(year: number) {
     const entry = availableYears.find((y) => y.year === year);
     if (!entry) return;
+    const path = getFiscalYearFileName(year, settings.directory);
     try {
-      // Save current year before switching
-      if (ledger) await saveLedger(ledger);
-      const content = await api.drive.readFile(entry.fileId);
-      const newLedger = refreshErrors(parse(content));
-      fileIdRef.current = entry.fileId;
-      setCurrentFiscalYear(year);
-      setState({ ledger: newLedger, fileName: `${year}.beancount` });
-    } catch {
-      // read error
+      await openLedger(api.drive, entry.fileId, path);
+      api.selectFile?.(entry.fileId, path);
+    } catch (error) {
+      showError(error);
     }
   }
 
   async function handleCarryForward() {
     if (!ledger) return;
     const nextYear = currentFiscalYear + 1;
+    if (availableYears.some((entry) => entry.year === nextYear)) {
+      showError(tFormat("file.exists", getFiscalYearFileName(nextYear, settings.directory)));
+      return;
+    }
     if (!confirm(tFormat("fiscal.carryForwardConfirm", nextYear))) return;
-
-    const newLedger = carryForward(ledger, nextYear, settings.fiscalYearStartMonth, settings.defaultCurrency);
-    const text = format(newLedger, settings.decimalPlaces);
-    const fileName = getFiscalYearFileName(nextYear, settings.directory);
-    const file = await api.drive.createFile(fileName, text);
-
-    fileIdRef.current = file.id;
-    setCurrentFiscalYear(nextYear);
-    setAvailableYears((prev) =>
-      [...prev, { year: nextYear, fileId: file.id }].sort((a, b) => b.year - a.year)
-    );
-    setState({ ledger: newLedger, fileName: `${nextYear}.beancount` });
+    await createYear(nextYear, carryForward(ledger, nextYear, settings.fiscalYearStartMonth, settings.defaultCurrency));
   }
 
   // --- Template management ---
@@ -863,12 +842,12 @@ export function LedgerPanel(props: LedgerPanelProps) {
       const credits: PostingEntry[] = [];
       for (const p of tmp.postings) {
         if (p.amount !== null && p.amount < 0) {
-          credits.push({ account: p.account, amount: Math.abs(p.amount), taxCategory: p.taxCategory });
+          credits.push({ ...p, amount: Math.abs(p.amount) });
         } else {
-          debits.push({ account: p.account, amount: p.amount, taxCategory: p.taxCategory });
+          debits.push({ ...p });
         }
       }
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localDate();
       prefillForm(today, tmpl.payee || "", parsed.narration || tmpl.narration, debits, credits);
       return;
     }
@@ -884,7 +863,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
         ? "gemini-2.5-flash"
         : api.sheets ? "gemini-3.1-flash-lite-preview" : "gemma-4-31b-it";
       const accountList = ledger.accounts.map((a) => `${a.name} (${tAccount(a.name)})`).join(", ");
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localDate();
       const systemPromptLines = [
         "You are a Japanese accounting assistant. Parse the user's description into a double-entry journal entry.",
         `Available accounts: ${accountList}`,
@@ -924,11 +903,12 @@ export function LedgerPanel(props: LedgerPanelProps) {
         credit?: Array<{ account: string; amount: number; taxCategory?: string | null }>;
       };
       const debits: PostingEntry[] = (data.debit || []).map((d) => ({
-        account: d.account, amount: d.amount, taxCategory: (d.taxCategory || undefined) as TaxCategory | undefined,
+        account: d.account, amount: d.amount, currency: settings.defaultCurrency, taxCategory: (d.taxCategory || undefined) as TaxCategory | undefined,
       }));
       const credits: PostingEntry[] = (data.credit || []).map((c) => ({
-        account: c.account, amount: c.amount, taxCategory: (c.taxCategory || undefined) as TaxCategory | undefined,
+        account: c.account, amount: c.amount, currency: settings.defaultCurrency, taxCategory: (c.taxCategory || undefined) as TaxCategory | undefined,
       }));
+      if (getState().fileId !== fileId) return;
       prefillForm(data.date || today, data.payee || "", data.narration || input, debits, credits);
     } catch (err) {
       setAiError(err instanceof Error ? err.message : String(err));
@@ -938,6 +918,8 @@ export function LedgerPanel(props: LedgerPanelProps) {
   }
 
   // --- Render ---
+
+  if (!store.settingsReady || store.loading) return <p>{t("file.loading")}</p>;
 
   if (!ledger) {
     return (
@@ -1264,8 +1246,8 @@ export function LedgerPanel(props: LedgerPanelProps) {
   const handleOpenDashboard = () => {
     const fy = getFiscalYearRange(currentFiscalYear, settings.fiscalYearStartMonth);
     setState({ activeReport: "dashboard", filterDateFrom: fy.start, filterDateTo: fy.end, filterQuery: "", filterAccount: "" });
-    if (fileIdRef.current) {
-      api.selectFile?.(fileIdRef.current, `${currentFiscalYear}.beancount`);
+    if (fileId) {
+      api.selectFile?.(fileId, fileName);
     }
   };
 
@@ -1303,7 +1285,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
         ) : (
           <span style={{ fontSize: 14, fontWeight: 600 }}>{tFormat("fiscal.year", currentFiscalYear)}</span>
         )}
-        <button className="accounting-btn accounting-btn-sm" onClick={handleCarryForward} title={t("fiscal.carryForward")}>
+        <button className="accounting-btn accounting-btn-sm" disabled={store.saving} onClick={handleCarryForward} title={t("fiscal.carryForward")}>
           {t("fiscal.carryForward")}
         </button>
       </div>
@@ -1312,7 +1294,12 @@ export function LedgerPanel(props: LedgerPanelProps) {
         <button className="accounting-btn accounting-btn-primary" onClick={() => { setAiInput(""); setAiError(""); setAiAttachments([]); setShowAiModal(true); }}>
           &#x2728; {t("ai.button")}
         </button>
-        <button className="accounting-btn" onClick={() => setView("addTransaction")}>
+        <button className="accounting-btn" onClick={() => {
+          setEditingId(null);
+          prefillForm(localDate(), "", "", [], []);
+          setTxnNote("");
+          setTxnDocument("");
+        }}>
           + {t("txn.new")}
         </button>
         <button className="accounting-btn" onClick={() => setView("addAccount")}>
@@ -1322,7 +1309,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
           className="accounting-btn"
           onClick={() => {
             setEditingBalanceIndex(null);
-            setBalanceDate(new Date().toISOString().slice(0, 10));
+            setBalanceDate(localDate());
             setBalanceAccount("");
             setBalanceAmount("");
             setBalanceCurrency(settings.defaultCurrency);
@@ -1489,9 +1476,9 @@ export function LedgerPanel(props: LedgerPanelProps) {
               key={txn.id}
               type="button"
               className="accounting-recent-txn-item"
-              onClick={() => setState({ editingTxnId: txn.id })}
+              disabled={txn.generatedPad} onClick={() => setState({ editingTxnId: txn.id })}
             >
-              <span className="accounting-recent-txn-date">{txn.date}</span>
+              <span className="accounting-recent-txn-date">{displayDate(txn.date)}</span>
               <span className="accounting-recent-txn-main">
                 {txn.payee && <span className="accounting-recent-txn-payee">{txn.payee}</span>}
                 <span className="accounting-recent-txn-narration">{txn.narration}</span>
@@ -1566,7 +1553,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
                     className="accounting-balance-item"
                     onClick={() => startEditBalanceDirective(index)}
                   >
-                    <span className="accounting-balance-date">{dir.date}</span>
+                    <span className="accounting-balance-date">{displayDate(dir.date)}</span>
                     <span className="accounting-balance-account">{tAccount(dir.account)}</span>
                     <span className="accounting-balance-amount">
                       {formatNum(dir.amount, settings.decimalPlaces)} {dir.currency}
@@ -1584,10 +1571,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
           ledger={ledger}
           target={renameTarget.target}
           oldName={renameTarget.oldName}
-          onRename={(newLedger) => {
-            setState({ ledger: newLedger });
-            saveLedger(newLedger);
-          }}
+          onRename={persist}
           onClose={() => setRenameTarget(null)}
         />
       )}
@@ -1610,10 +1594,10 @@ export function LedgerPanel(props: LedgerPanelProps) {
         <CsvImportDialog
           ledger={ledger}
           settings={settings}
-          onImport={(newLedger) => {
-            setState({ ledger: newLedger });
-            saveLedger(newLedger);
+          onImport={async (newLedger) => {
+            if (!await persist(newLedger)) return false;
             setShowImport(false);
+            return true;
           }}
           onClose={() => setShowImport(false)}
         />

@@ -2,6 +2,7 @@
  * DashboardView - Fava-inspired financial dashboard with SVG charts.
  */
 
+import { displayDate } from "../store";
 import * as React from "react";
 import { t, tAccount } from "../i18n";
 import { formatNum, currencyLabel } from "../format";
@@ -38,7 +39,7 @@ export function DashboardView({ ledger, dateFrom, dateTo, currency, decimals }: 
 
   return (
     <div className="accounting-report">
-      <h3>{t("report.dashboard")} ({dateFrom} ~ {dateTo})</h3>
+      <h3>{t("report.dashboard")} ({displayDate(dateFrom)} ~ {displayDate(dateTo)})</h3>
 
       {/* Summary cards */}
       <div className="accounting-dashboard-cards">
@@ -458,8 +459,8 @@ function niceYTicks(maxVal: number, count: number): number[] {
   else step = 10 * pow;
 
   const ticks: number[] = [];
-  for (let v = step; v <= maxVal + step * 0.5; v += step) {
-    ticks.push(Math.round(v));
+  for (let i = 1; i <= Math.ceil(maxVal / step); i++) {
+    ticks.push(i * step);
   }
   return ticks.length > 0 ? ticks : [Math.ceil(maxVal)];
 }

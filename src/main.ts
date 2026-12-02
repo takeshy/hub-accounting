@@ -8,9 +8,9 @@
 import { LedgerPanel } from "./ui/LedgerPanel";
 import { SettingsPanel } from "./ui/SettingsPanel";
 import { MainView } from "./ui/MainView";
-import { JournalTemplate } from "./types";
+import { JournalTemplate, AccountingSettings, DEFAULT_SETTINGS } from "./types";
 import { getDefaultTemplates } from "./core/templates";
-import { setState } from "./store";
+import { closeLedger, setState } from "./store";
 import { adaptPluginAPI, accountingMainViewLocation } from "./host";
 
 interface PluginAPI {
@@ -40,6 +40,12 @@ interface PluginAPI {
 class AccountingPlugin {
   onload(hostAPI: PluginAPI): void {
     const api = adaptPluginAPI(hostAPI);
+    void api.storage.get("accountingSettings").then((saved) => {
+      setState({ settings: { ...DEFAULT_SETTINGS, ...(saved as Partial<AccountingSettings>) }, settingsReady: true });
+    }).catch((error) => {
+      setState({ settingsReady: true });
+      alert(String(error));
+    });
     api.registerView({
       id: "accounting",
       name: "Accounting",
@@ -76,7 +82,7 @@ class AccountingPlugin {
   }
 
   onunload(): void {
-    // cleanup handled by host
+    closeLedger();
   }
 }
 

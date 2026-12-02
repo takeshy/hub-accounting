@@ -30,6 +30,7 @@ const translations: Record<string, Record<string, string>> = {
     "account.equity.short": "EQU",
 
     // Transaction
+    "txn.invalid": "Choose an open account for each posting and enter the transaction date.",
     "txn.new": "New Transaction",
     "txn.edit": "Edit Transaction",
     "txn.payee": "Payee",
@@ -75,12 +76,17 @@ const translations: Record<string, Record<string, string>> = {
     "balance.empty": "No balance checks",
 
     // File
+    "file.loading": "Loading ledger…",
+    "file.exists": "A ledger already exists at {0}.",
+    "file.parseError": "Unable to save because line {0} could not be read.",
+    "file.changed": "The ledger changed or is being saved. Reopen it and retry.",
     "file.new": "New Ledger",
     "file.open": "Open",
     "file.save": "Save",
     "file.export": "Export as Beancount",
 
     // Settings
+    "settings.invalidCurrency": "Enter a currency code such as JPY or USD.",
     "settings.defaultCurrency": "Default Currency",
     "settings.dateFormat": "Date Format",
     "settings.decimalPlaces": "Decimal Places",
@@ -318,6 +324,7 @@ const translations: Record<string, Record<string, string>> = {
     "account.equity.short": "純資",
 
     // Transaction
+    "txn.invalid": "各明細の勘定科目と仕訳の日付を指定してください。",
     "txn.new": "新規取引",
     "txn.edit": "取引を編集",
     "txn.payee": "取引先",
@@ -363,12 +370,17 @@ const translations: Record<string, Record<string, string>> = {
     "balance.empty": "残高検証はありません",
 
     // File
+    "file.loading": "帳簿を読み込み中…",
+    "file.exists": "{0} にはすでに帳簿があります。",
+    "file.parseError": "{0} 行目を読み取れないため、保存できません。",
+    "file.changed": "帳簿が変更されたか、保存中です。開き直して再試行してください。",
     "file.new": "新規帳簿",
     "file.open": "開く",
     "file.save": "保存",
     "file.export": "Beancount形式でエクスポート",
 
     // Settings
+    "settings.invalidCurrency": "JPY や USD などの通貨コードを入力してください。",
     "settings.defaultCurrency": "デフォルト通貨",
     "settings.dateFormat": "日付形式",
     "settings.decimalPlaces": "小数点桁数",

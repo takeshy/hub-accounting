@@ -2,6 +2,7 @@
  * HoverTooltip - Tooltip for account and currency info.
  */
 
+import { localDate } from "../format";
 import * as React from "react";
 import { LedgerData } from "../types";
 import { getAccountHoverInfo, getCurrencyHoverInfo, formatAccountHover, formatCurrencyHover } from "../core/hover";
@@ -29,7 +30,7 @@ export function HoverTooltip(props: HoverTooltipProps) {
     } else {
       const info = getCurrencyHoverInfo(ledger, name);
       if (info) {
-        const today = new Date().toISOString().slice(0, 10);
+        const today = localDate();
         setContent(formatCurrencyHover(info, today));
         setShow(true);
       }

@@ -197,3 +197,25 @@ describe("importRows", () => {
     expect(result.transactions[1].narration).toBe("Feb");
   });
 });
+
+it("imports a credit-card refund as a reversal of the expense", () => {
+  const preset = BANK_PRESETS.find((p) => p.id === "creditcard")!;
+  const [row] = parseCSV("date,store,amount\n2025/04/01,refund,-500", preset);
+  const txn = rowToTransaction(row, "Liabilities:Card", "JPY");
+  expect(txn.postings).toEqual([
+    { account: "Expenses:Miscellaneous", amount: -500, currency: "JPY" },
+    { account: "Liabilities:Card", amount: 500, currency: "JPY" },
+  ]);
+});
+
+it("uses the deposit and withdrawal labels of the Yucho header", () => {
+  const preset = BANK_PRESETS.find((p) => p.id === "yucho")!;
+  const [row] = parseCSV("取扱日,番号,種別,取引内容,入金額,出金額,残高\n2025/04/01,1,,入金,300,,300", preset);
+  expect([row.withdrawal, row.deposit]).toEqual([0, 300]);
+});
+
+it("preserves line breaks and escaped quotes inside one bank record", () => {
+  const [row] = parseCSV('date,description,out,in\n2025/01/02,"shop ""A""\nitem",100,', BANK_PRESETS[0]);
+  expect(row.description).toBe('shop "A"\nitem');
+  expect(row.withdrawal).toBe(100);
+});

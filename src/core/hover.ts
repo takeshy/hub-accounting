@@ -3,6 +3,7 @@
  * Based on beancount-lsp's hover logic.
  */
 
+import { localDate } from "../format";
 import { LedgerData, Account, Directive } from "../types";
 
 /** Account hover info */
@@ -58,7 +59,7 @@ export function getCurrencyHoverInfo(
   currency: string,
   contextDate?: string
 ): CurrencyHoverInfo | null {
-  const refDate = contextDate || new Date().toISOString().slice(0, 10);
+  const refDate = contextDate || localDate();
 
   let hasCommodity = false;
   const metadata: Record<string, string> = {};

@@ -201,3 +201,19 @@ describe("formatter", () => {
     expect(format(parse(text), 2)).toBe(text + "\n");
   });
 });
+
+it("round-trips precision, Japanese accounts, comments, and quoted descriptions", () => {
+  const source = [
+    '2025-01-01 open Expenses:交通費 USD ; 設定',
+    '2025-01-02 * "Shop" "size \\"L\\"; cup" #work ^order.1 ; header',
+    '  Expenses:交通費  1.49 USD ; receipt',
+    '  ; second item',
+    '  Expenses:Food  1.49 USD',
+    '  Assets:Cash  -2.98 USD',
+    '2025-01-03 price ABC 0.0000001234 USD',
+  ].join("\n");
+  const ledger = parse(source);
+  expect(ledger.errors).toEqual([]);
+  expect(ledger.transactions[0].narration).toBe('size "L"; cup');
+  expect(format(ledger, 0)).toBe(source + "\n");
+});

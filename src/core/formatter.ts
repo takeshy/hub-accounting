@@ -10,10 +10,13 @@ function formatAmount(amount: number, decimalPlaces: number = 0): string {
   if (decimalPlaces === 0 && Number.isInteger(amount)) {
     return amount.toLocaleString("en-US");
   }
-  return amount.toLocaleString("en-US", {
+  const padded = amount.toLocaleString("en-US", {
     minimumFractionDigits: decimalPlaces,
     maximumFractionDigits: decimalPlaces,
   });
+  return Number(padded.replace(/,/g, "")) === amount
+    ? padded
+    : amount.toLocaleString("en-US", { maximumSignificantDigits: 21 });
 }
 
 /** Format a single posting line */
@@ -26,15 +29,15 @@ function formatPosting(p: Posting, decimalPlaces: number): string {
 }
 
 /** Format a transaction to beancount text */
-function formatTransaction(txn: Transaction, decimalPlaces: number): string {
+function formatTransaction(txn: Transaction, decimalPlaces: number, inlineComment?: string): string {
   const parts: string[] = [];
 
   // Header line
   let header = `${txn.date} ${txn.flag}`;
   if (txn.payee) {
-    header += ` "${txn.payee}" "${txn.narration}"`;
+    header += ` ${JSON.stringify(txn.payee)} ${JSON.stringify(txn.narration)}`;
   } else {
-    header += ` "${txn.narration}"`;
+    header += ` ${JSON.stringify(txn.narration)}`;
   }
 
   // Tags and links
@@ -45,15 +48,23 @@ function formatTransaction(txn: Transaction, decimalPlaces: number): string {
     header += ` ^${link}`;
   }
 
-  parts.push(header);
+  parts.push(inlineComment ? header + " " + inlineComment : header);
 
   const txnMetaByPostingIndex = new Map<number, string[]>();
   if (txn.metadata) {
     for (const { entry: [key, value], postingIndex } of txn.metadata) {
-      const existing = txnMetaByPostingIndex.get(postingIndex) || [];
+      const index = Math.min(postingIndex, txn.postings.length);
+      const existing = txnMetaByPostingIndex.get(index) || [];
       existing.push(`  ${key}: ${value}`);
-      txnMetaByPostingIndex.set(postingIndex, existing);
+      txnMetaByPostingIndex.set(index, existing);
     }
+  }
+
+  for (const comment of txn.comments ?? []) {
+    const index = Math.min(comment.postingIndex, txn.postings.length);
+    const lines = txnMetaByPostingIndex.get(index) ?? [];
+    lines.push(comment.text);
+    txnMetaByPostingIndex.set(index, lines);
   }
 
   // Transaction-level metadata before the first posting
@@ -64,7 +75,7 @@ function formatTransaction(txn: Transaction, decimalPlaces: number): string {
   // Postings with their metadata, plus transaction-level metadata between postings
   for (let i = 0; i < txn.postings.length; i++) {
     const p = txn.postings[i];
-    parts.push(formatPosting(p, decimalPlaces));
+    parts.push(formatPosting(p, decimalPlaces) + (p.comment ? " " + p.comment : ""));
     if (p.taxCategory) {
       parts.push(`    tax-category: ${p.taxCategory}`);
     }
@@ -85,9 +96,9 @@ function formatTransaction(txn: Transaction, decimalPlaces: number): string {
 function formatDirective(dir: Directive, decimalPlaces: number): string {
   switch (dir.type) {
     case "option":
-      return `option "${dir.key}" "${dir.value}"`;
+      return `option ${JSON.stringify(dir.key)} ${JSON.stringify(dir.value)}`;
     case "include":
-      return `include "${dir.path}"`;
+      return `include ${JSON.stringify(dir.path)}`;
     case "open": {
       const currencies = dir.currencies.length > 0 ? " " + dir.currencies.join(",") : "";
       return `${dir.date} open ${dir.account}${currencies}`;
@@ -101,13 +112,13 @@ function formatDirective(dir: Directive, decimalPlaces: number): string {
     case "commodity":
       return `${dir.date} commodity ${dir.currency}`;
     case "note": {
-      let line = `${dir.date} note ${dir.account} "${dir.comment}"`;
+      let line = `${dir.date} note ${dir.account} ${JSON.stringify(dir.comment)}`;
       if (dir.tags) for (const tag of dir.tags) line += ` #${tag}`;
       if (dir.links) for (const link of dir.links) line += ` ^${link}`;
       return line;
     }
     case "document": {
-      let line = `${dir.date} document ${dir.account} "${dir.path}"`;
+      let line = `${dir.date} document ${dir.account} ${JSON.stringify(dir.path)}`;
       if (dir.tags) for (const tag of dir.tags) line += ` #${tag}`;
       if (dir.links) for (const link of dir.links) line += ` ^${link}`;
       return line;
@@ -115,7 +126,7 @@ function formatDirective(dir: Directive, decimalPlaces: number): string {
     case "price":
       return `${dir.date} price ${dir.currency} ${formatAmount(dir.amount, decimalPlaces)} ${dir.targetCurrency}`;
     case "transaction":
-      return formatTransaction(dir.data, decimalPlaces);
+      return formatTransaction(dir.data, decimalPlaces, dir.inlineComment);
     case "comment":
       return dir.text;
   }
@@ -127,5 +138,8 @@ export function format(ledger: LedgerData, decimalPlaces: number = 0): string {
     return "\n";
   }
 
-  return ledger.directives.map((dir) => formatDirective(dir, decimalPlaces)).join("\n") + "\n";
+  return ledger.directives.map((dir) => {
+    const text = formatDirective(dir, decimalPlaces);
+    return dir.inlineComment && dir.type !== "transaction" ? text + " " + dir.inlineComment : text;
+  }).join("\n") + "\n";
 }

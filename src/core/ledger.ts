@@ -16,7 +16,7 @@ import {
   PadDirective,
   LedgerTemplate,
 } from "../types";
-import { uid } from "../format";
+import { uid, localDate } from "../format";
 
 /** Extract account type from full account name */
 export function getAccountType(name: string): AccountType | null {
@@ -26,6 +26,7 @@ export function getAccountType(name: string): AccountType | null {
 
 /** Check if a transaction is balanced (sum of postings ≈ 0) */
 export function isBalanced(txn: Pick<Transaction, "postings">, tolerance: number = 0.005): boolean {
+  if (txn.postings.length < 2) return false;
   // Group by currency
   const sums = new Map<string, number>();
   let nullCount = 0;
@@ -35,6 +36,7 @@ export function isBalanced(txn: Pick<Transaction, "postings">, tolerance: number
       nullCount++;
       continue;
     }
+    if (!Number.isFinite(p.amount)) return false;
     const cur = p.currency || "???";
     sums.set(cur, (sums.get(cur) || 0) + p.amount);
   }
@@ -156,6 +158,10 @@ export function sumBalances(
   return total;
 }
 
+function subtreeBalance(balances: AccountBalance[], account: string, currency: string): number {
+  return sumBalances(balances.filter((b) => b.account === account || b.account.startsWith(account + ":")), currency);
+}
+
 /** Validate a ledger and return errors */
 export function validate(ledger: LedgerData): LedgerError[] {
   const errors: LedgerError[] = [];
@@ -203,8 +209,7 @@ export function validate(ledger: LedgerData): LedgerError[] {
     if (dir.type === "balance") {
       // Beancount's balance directive is evaluated at the beginning of the day.
       const balances = calculateBalances(ledger, shiftDate(dir.date, -1));
-      const accBal = balances.find((b) => b.account === dir.account);
-      const actual = accBal?.balances[dir.currency] || 0;
+      const actual = subtreeBalance(balances, dir.account, dir.currency);
       if (Math.abs(actual - dir.amount) > 0.005) {
         errors.push({
           message: `Balance assertion failed for ${dir.account} on ${dir.date}: expected ${dir.amount} ${dir.currency}, got ${actual} ${dir.currency}`,
@@ -221,6 +226,7 @@ export function validate(ledger: LedgerData): LedgerError[] {
 
 /** Merge parse-time errors with current validation results */
 export function refreshErrors(ledger: LedgerData): LedgerData {
+  ledger = processPadDirectives(ledger);
   const parseErrors = ledger.errors.filter((error) => error.line !== undefined);
   const validationErrors = validate({ ...ledger, errors: [] });
   return {
@@ -330,46 +336,31 @@ export function processPadDirectives(ledger: LedgerData): LedgerData {
 
   if (padDirectives.length === 0) return ledger;
 
-  const isGeneratedPadTxn = (txn: Transaction): boolean =>
-    txn.tags.includes("pad") && txn.narration.startsWith("Pad adjustment for ");
-
-  const generatedPadIds = new Set(
-    ledger.transactions.filter(isGeneratedPadTxn).map((txn) => txn.id)
-  );
-
-  let result = refreshErrors({
+  const result = {
     ...ledger,
-    transactions: ledger.transactions.filter((txn) => !generatedPadIds.has(txn.id)),
-    directives: ledger.directives.filter(
-      (d) => !(d.type === "transaction" && generatedPadIds.has(d.data.id))
-    ),
-  });
-
-  const nextBalanceFor = (pad: PadDirective): BalanceDirective | null => {
-    const candidates = ledger.directives.filter(
-      (d): d is BalanceDirective =>
-        d.type === "balance" &&
-        d.account === pad.account &&
-        d.date > pad.date
-    );
-    if (candidates.length === 0) return null;
-    return candidates.sort((a, b) => a.date.localeCompare(b.date))[0];
+    transactions: ledger.transactions.filter((txn) => !txn.generatedPad),
   };
 
-  for (const pad of padDirectives) {
-    const nextBalance = nextBalanceFor(pad);
-
-    if (!nextBalance) continue;
-
+  const assertions = ledger.directives.filter((d): d is BalanceDirective => d.type === "balance")
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const applied = new Map<PadDirective, Set<string>>();
+  padDirectives.sort((a, b) => b.date.localeCompare(a.date));
+  for (const nextBalance of assertions) {
+    const pad = padDirectives.find((p) => p.account === nextBalance.account && p.date < nextBalance.date);
+    if (!pad) continue;
+    const currencies = applied.get(pad) ?? new Set<string>();
+    if (currencies.has(nextBalance.currency)) continue;
+    currencies.add(nextBalance.currency);
+    applied.set(pad, currencies);
     const balancesBefore = calculateBalances(result, shiftDate(nextBalance.date, -1));
-    const accBal = balancesBefore.find((b) => b.account === pad.account);
-    const currentAmount = accBal?.balances[nextBalance.currency] || 0;
+    const currentAmount = subtreeBalance(balancesBefore, pad.account, nextBalance.currency);
     const diff = nextBalance.amount - currentAmount;
 
     if (Math.abs(diff) < 0.005) continue;
 
     const txn: Transaction = {
       id: uid(),
+      generatedPad: true,
       date: pad.date,
       flag: "*",
       narration: `Pad adjustment for ${pad.account}`,
@@ -381,7 +372,7 @@ export function processPadDirectives(ledger: LedgerData): LedgerData {
       links: [],
     };
 
-    result = addTransaction(result, txn);
+    result.transactions.push(txn);
   }
 
   return result;
@@ -434,7 +425,7 @@ function japanSoleProprietorAccounts(today: string, cur: string): Account[] {
 
 /** Create an empty ledger */
 export function createEmptyLedger(defaultCurrency: string, template: LedgerTemplate = "default"): LedgerData {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDate();
 
   const defaultAccounts: Account[] = template === "japan_sole_proprietor"
     ? japanSoleProprietorAccounts(today, defaultCurrency)

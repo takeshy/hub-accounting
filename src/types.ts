@@ -46,6 +46,7 @@ export interface TransactionMetadataEntry {
 
 /** A single posting (leg) within a transaction */
 export interface Posting {
+  comment?: string;
   /** Account name */
   account: string;
   /** Amount (positive = debit for Assets/Expenses, credit for others) */
@@ -63,6 +64,8 @@ export type TxnFlag = "*" | "!";
 
 /** A complete transaction */
 export interface Transaction {
+  generatedPad?: boolean;
+  comments?: { postingIndex: number; text: string }[];
   /** Unique identifier */
   id: string;
   /** Transaction date (ISO date string) */
@@ -143,7 +146,7 @@ export interface PriceDirective {
 }
 
 /** All directive types */
-export type Directive =
+export type Directive = (
   | { type: "open"; date: string; account: string; currencies: string[] }
   | { type: "close"; date: string; account: string }
   | { type: "transaction"; data: Transaction }
@@ -155,7 +158,7 @@ export type Directive =
   | NoteDirective
   | DocumentDirective
   | PriceDirective
-  | { type: "comment"; text: string };
+  | { type: "comment"; text: string }) & { inlineComment?: string };
 
 /** Complete ledger data */
 export interface LedgerData {

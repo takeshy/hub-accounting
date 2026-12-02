@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  generateDashboardData,
   generateBalanceSheet,
   generateIncomeStatement,
   generateTrialBalance,
@@ -270,4 +271,23 @@ describe("generateSubsidiaryLedger", () => {
     expect(sl.totalDebit).toBe(0);
     expect(sl.totalCredit).toBe(0);
   });
+});
+
+it("uses the selected end date for the last dashboard net worth point", () => {
+  const data = generateDashboardData(buildLedger(), "2024-01-01", "2024-01-25", "JPY");
+  expect(data.currentNetWorth).toBe(300000);
+  expect(data.totalExpenses).toBe(0);
+});
+
+it("preserves debit and credit turnover for multiple postings to the same account", () => {
+  const ledger = addTransaction(createEmptyLedger("JPY"), {
+    date: "2024-01-01", flag: "*", narration: "Transfer and fee", tags: [], links: [],
+    postings: [
+      { account: "Assets:Cash", amount: 100, currency: "JPY" },
+      { account: "Assets:Cash", amount: -20, currency: "JPY" },
+      { account: "Income:Salary", amount: -80, currency: "JPY" },
+    ],
+  });
+  const report = generateGeneralLedger(ledger, "Assets:Cash", "2024-01-01", "2024-12-31", "JPY");
+  expect([report.totalDebit, report.totalCredit, report.closingBalance]).toEqual([100, 20, 80]);
 });

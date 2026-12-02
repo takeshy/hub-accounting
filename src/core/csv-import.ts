@@ -105,12 +105,10 @@ export interface ParsedRow {
 /** Decode file buffer with specified encoding */
 export function decodeFile(buffer: ArrayBuffer, encoding: string): string {
   try {
-    const label = encoding === "Shift_JIS" ? "shift_jis" : "utf-8";
-    const decoder = new TextDecoder(label);
+    const decoder = new TextDecoder("utf-8", { fatal: true });
     return decoder.decode(buffer);
   } catch {
-    // Fallback to UTF-8 if encoding unsupported
-    const decoder = new TextDecoder("utf-8");
+    const decoder = new TextDecoder(encoding === "Shift_JIS" ? "shift_jis" : "utf-8");
     return decoder.decode(buffer);
   }
 }
@@ -190,9 +188,28 @@ export function detectFormat(headerLine: string): string | null {
 
 /** Parse CSV text into rows */
 export function parseCSV(text: string, preset: BankFormatPreset): ParsedRow[] {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  const lines: string[] = [];
+  let record = "";
+  let inQuotes = false;
+  for (const line of text.split(/\r?\n/)) {
+    record += inQuotes ? "\n" + line : line;
+    // Doubled quote escapes contribute two quotes and leave the state unchanged.
+    for (const ch of line) if (ch === '"') inQuotes = !inQuotes;
+    if (!inQuotes) {
+      if (record.trim()) lines.push(record);
+      record = "";
+    }
+  }
+  if (inQuotes) throw new Error("Unclosed quoted CSV field");
   const rows: ParsedRow[] = [];
-  const { columns, dateFormat, delimiter, headerRows } = preset;
+  const { dateFormat, delimiter, headerRows } = preset;
+  const columns = { ...preset.columns };
+  if (preset.id === "yucho") {
+    const header = parseCSVLine(lines[0] ?? "", delimiter).map((field) => field.trim());
+    const withdrawal = header.indexOf("出金額");
+    const deposit = header.indexOf("入金額");
+    if (withdrawal >= 0 && deposit >= 0) Object.assign(columns, { withdrawal, deposit });
+  }
 
   for (let i = headerRows; i < lines.length; i++) {
     const fields = parseCSVLine(lines[i], delimiter);
@@ -201,7 +218,11 @@ export function parseCSV(text: string, preset: BankFormatPreset): ParsedRow[] {
     const withdrawal = cleanAmount(fields[columns.withdrawal] || "");
     const deposit = columns.deposit >= 0 ? cleanAmount(fields[columns.deposit] || "") : 0;
 
-    if (!date || (!withdrawal && !deposit)) continue;
+    if (!withdrawal && !deposit) continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+        new Date(date).toISOString().slice(0, 10) !== date || (withdrawal && deposit)) {
+      throw new Error(`Invalid CSV row ${i + 1}`);
+    }
 
     rows.push({
       rowIndex: i + 1,
@@ -209,7 +230,7 @@ export function parseCSV(text: string, preset: BankFormatPreset): ParsedRow[] {
       description: description || "-",
       withdrawal,
       deposit,
-      counterpartAccount: withdrawal > 0 ? "Expenses:Miscellaneous" : "Income:OtherIncome",
+      counterpartAccount: withdrawal !== 0 ? "Expenses:Miscellaneous" : "Income:OtherIncome",
       enabled: true,
     });
   }
@@ -223,7 +244,7 @@ export function rowToTransaction(
   bankAccount: string,
   currency: string
 ): Omit<Transaction, "id"> {
-  const postings: Posting[] = row.withdrawal > 0
+  const postings: Posting[] = row.withdrawal !== 0
     ? [
         { account: row.counterpartAccount, amount: row.withdrawal, currency },
         { account: bankAccount, amount: -row.withdrawal, currency },

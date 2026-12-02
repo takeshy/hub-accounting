@@ -2,12 +2,13 @@
  * CsvImportDialog - Modal dialog for importing bank CSV files.
  */
 
+import { displayDate } from "../store";
 import * as React from "react";
 import { t, tFormat, tAccount } from "../i18n";
 import { LedgerData, AccountingSettings } from "../types";
 import {
   BANK_PRESETS,
-  BankFormatPreset,
+  rowToTransaction,
   ParsedRow,
   decodeFile,
   detectFormat,
@@ -15,10 +16,12 @@ import {
   importRows,
 } from "../core/csv-import";
 
+import { checkDuplicates } from "../core/dedup";
+
 interface CsvImportDialogProps {
   ledger: LedgerData;
   settings: AccountingSettings;
-  onImport: (newLedger: LedgerData) => void;
+  onImport: (newLedger: LedgerData) => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -51,6 +54,7 @@ export function CsvImportDialog({ ledger, settings, onImport, onClose }: CsvImpo
     const file = e.target.files?.[0];
     if (!file) return;
     setError("");
+    setFileBuffer(null);
 
     // Size check: max 10MB
     if (file.size > 10 * 1024 * 1024) {
@@ -64,7 +68,7 @@ export function CsvImportDialog({ ledger, settings, onImport, onClose }: CsvImpo
       setFileBuffer(buffer);
 
       // Auto-detect format from first line
-      const text = decodeFile(buffer, "UTF-8");
+      const text = decodeFile(buffer, "Shift_JIS");
       const firstLine = text.split(/\r?\n/)[0] || "";
       const detected = detectFormat(firstLine);
       if (detected) setPresetId(detected);
@@ -85,10 +89,17 @@ export function CsvImportDialog({ ledger, settings, onImport, onClose }: CsvImpo
         setError(t("import.noData"));
         return;
       }
-      setRows(parsed);
+      for (const row of parsed) {
+        if (!ledger.accounts.some((a) => a.name === row.counterpartAccount)) {
+          row.counterpartAccount = "";
+        }
+      }
+      const candidates = parsed.map((row) => ({ ...rowToTransaction(row, bankAccount, settings.defaultCurrency), id: "" }));
+      const duplicates = checkDuplicates(ledger.transactions, candidates);
+      setRows(parsed.map((row, i) => ({ ...row, enabled: !duplicates[i].isDuplicate })));
       setStep("preview");
-    } catch {
-      setError(t("import.noData"));
+    } catch (error) {
+      setError(error instanceof Error ? error.message : t("import.noData"));
     }
   }
 
@@ -105,10 +116,10 @@ export function CsvImportDialog({ ledger, settings, onImport, onClose }: CsvImpo
     setRows((prev) => prev.map((r, i) => i === idx ? { ...r, counterpartAccount: account } : r));
   }
 
-  function handleImport() {
+  async function handleImport() {
     const newLedger = importRows(ledger, rows, bankAccount, settings.defaultCurrency);
     const count = rows.filter((r) => r.enabled).length;
-    onImport(newLedger);
+    if (!await onImport(newLedger)) return;
     alert(tFormat("import.importSuccess", count));
   }
 
@@ -176,19 +187,20 @@ export function CsvImportDialog({ ledger, settings, onImport, onClose }: CsvImpo
                             onChange={() => handleRowToggle(i)}
                           />
                         </td>
-                        <td>{row.date}</td>
+                        <td>{displayDate(row.date)}</td>
                         <td>{row.description}</td>
-                        <td style={{ textAlign: "right" }} className={row.withdrawal > 0 ? "accounting-negative" : ""}>
-                          {row.withdrawal > 0 ? row.withdrawal.toLocaleString() : ""}
+                        <td style={{ textAlign: "right" }} className={row.withdrawal !== 0 ? "accounting-negative" : ""}>
+                          {row.withdrawal !== 0 ? row.withdrawal.toLocaleString() : ""}
                         </td>
                         <td style={{ textAlign: "right" }}>
-                          {row.deposit > 0 ? row.deposit.toLocaleString() : ""}
+                          {row.deposit !== 0 ? row.deposit.toLocaleString() : ""}
                         </td>
                         <td>
                           <select
                             value={row.counterpartAccount}
                             onChange={(e) => handleCounterpartChange(i, e.target.value)}
                           >
+                            <option value="">{t("account")}</option>
                             {ledger.accounts.map((a) => (
                               <option key={a.name} value={a.name}>{tAccount(a.name)}</option>
                             ))}
@@ -213,7 +225,7 @@ export function CsvImportDialog({ ledger, settings, onImport, onClose }: CsvImpo
             <button
               className="accounting-btn accounting-btn-primary"
               onClick={handleParse}
-              disabled={!fileBuffer}
+              disabled={!fileBuffer || !bankAccount}
             >
               {t("import.next")}
             </button>
@@ -222,7 +234,7 @@ export function CsvImportDialog({ ledger, settings, onImport, onClose }: CsvImpo
             <button
               className="accounting-btn accounting-btn-primary"
               onClick={handleImport}
-              disabled={enabledCount === 0}
+              disabled={enabledCount === 0 || rows.some((row) => row.enabled && !row.counterpartAccount)}
             >
               {t("import.confirm")} ({enabledCount})
             </button>
