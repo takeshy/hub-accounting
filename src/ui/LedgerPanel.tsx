@@ -3,7 +3,8 @@
  */
 
 import * as React from "react";
-import { t, tFormat, tAccount, setLanguage } from "../i18n";
+import { t, tFormat, tAccount } from "../i18n";
+import { useLanguage } from "./useLanguage";
 import {
   assertReadable, closeLedger, createLedgerFile, displayDate, getState, LedgerFiles,
   openLedger, saveLedger, setState, showError, useSelectedLedger, useStore,
@@ -22,7 +23,8 @@ import {
   TemplatePosting,
   TAX_CATEGORIES,
 } from "../types";
-import { formatNum, localDate } from "../format";
+import { Icon } from "./Icon";
+import { formatNum, currencyLabel, localDate } from "../format";
 import { format } from "../core/formatter";
 import {
   addTransaction,
@@ -194,9 +196,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
   }, [settings.defaultCurrency]);
 
   // Language
-  React.useEffect(() => {
-    if (props.language) setLanguage(props.language);
-  }, [props.language]);
+  useLanguage(props.language ?? props.api.language);
 
   useSelectedLedger(api.drive, props.fileId, props.fileName, props.fileContent);
   const previousDirectory = React.useRef<string | undefined>(undefined);
@@ -415,7 +415,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
     const allowed = new Set(accountsForSide(side));
     const accounts = ledger!.accounts.filter((a) => allowed.has(a) || entries.some((e) => e.account === a.name));
     return (
-      <div>
+      <div className="accounting-posting-group">
         <h4>{label}</h4>
         {entries.map((e, i) => (
           <div key={i} className="accounting-posting-row">
@@ -433,13 +433,11 @@ export function LedgerPanel(props: LedgerPanelProps) {
               value={e.amount === null ? "" : e.amount}
               onChange={(ev) => handleEntryChange(side, i, "amount", ev.target.value)}
               placeholder={t("amount")}
-              style={{ width: 100 }}
             />
             {isTaxRelevantAccount(e.account) && (
               <select
                 value={e.taxCategory || ""}
                 onChange={(ev) => handleEntryChange(side, i, "taxCategory", ev.target.value)}
-                style={{ width: 80 }}
               >
                 <option value="">{t("tax.none")}</option>
                 <option value="taxable_10">{t("tax.taxable_10")}</option>
@@ -924,13 +922,14 @@ export function LedgerPanel(props: LedgerPanelProps) {
   if (!ledger) {
     return (
       <div className="accounting-panel">
-        <h3>{t("plugin.name")}</h3>
-        <p style={{ color: "#888", fontSize: 13 }}>
-          {t("file.new")}
-        </p>
-        <button className="accounting-btn accounting-btn-primary" onClick={handleNewLedger}>
-          {t("file.new")}
-        </button>
+        <div className="accounting-welcome">
+          <Icon name="book" size={36} />
+          <h3>{t("plugin.name")}</h3>
+          <p>{t("file.start")}</p>
+          <button className="accounting-btn accounting-btn-primary" onClick={handleNewLedger}>
+            <Icon name="plus" /> {t("file.new")}
+          </button>
+        </div>
       </div>
     );
   }
@@ -1126,8 +1125,8 @@ export function LedgerPanel(props: LedgerPanelProps) {
                   </button>
                 </div>
               </div>
-              <span style={{ fontSize: 12, color: "#888" }}>{tmpl.description}</span>
-              <span style={{ fontSize: 11, color: "#666" }}>
+              <span style={{ fontSize: 12, color: "var(--ac-muted)" }}>{tmpl.description}</span>
+              <span style={{ fontSize: 11, color: "var(--ac-muted)" }}>
                 {tmpl.postings.map((p) => tAccount(p.account)).join(" / ")}
               </span>
             </div>
@@ -1200,12 +1199,10 @@ export function LedgerPanel(props: LedgerPanelProps) {
                 placeholder={t("template.auto")}
                 title={t("template.multiplier")}
                 step="any"
-                style={{ width: 70 }}
               />
               <select
                 value={p.taxCategory || ""}
                 onChange={(e) => handleTplPostingChange(i, "taxCategory", e.target.value)}
-                style={{ width: 80 }}
               >
                 <option value="">{t("tax.none")}</option>
                 {TAX_CATEGORIES.map((tc) => (
@@ -1243,9 +1240,12 @@ export function LedgerPanel(props: LedgerPanelProps) {
   }
 
   // Main view
-  const handleOpenDashboard = () => {
+  const openReport = (activeReport: "dashboard" | "journal") => {
     const fy = getFiscalYearRange(currentFiscalYear, settings.fiscalYearStartMonth);
-    setState({ activeReport: "dashboard", filterDateFrom: fy.start, filterDateTo: fy.end, filterQuery: "", filterAccount: "" });
+    setState({
+      activeReport, filterDateFrom: activeReport === "dashboard" ? fy.start : "",
+      filterDateTo: activeReport === "dashboard" ? fy.end : "", filterQuery: "", filterAccount: "",
+    });
     if (fileId) {
       api.selectFile?.(fileId, fileName);
     }
@@ -1260,53 +1260,52 @@ export function LedgerPanel(props: LedgerPanelProps) {
 
   return (
     <div className="accounting-panel">
-      <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "0 0 8px" }}>
-        <h3 style={{ margin: 0 }}>{t("plugin.name")}</h3>
-        <button
-          className="accounting-btn accounting-btn-sm"
-          onClick={handleOpenDashboard}
-          title={t("report.dashboard")}
-        >
-          {t("report.dashboard")}
+      <div className="accounting-panel-header">
+        <h3><span className="accounting-brand"><Icon name="book" size={20} /></span>{t("plugin.name")}</h3>
+        <button className="accounting-link" onClick={() => openReport("dashboard")}>
+          <Icon name="dashboard" size={15} />{t("report.dashboard")}
         </button>
       </div>
 
-      <div className="accounting-actions" style={{ alignItems: "center" }}>
+      <div className="accounting-year">
+        <Icon name="calendar" />
         {availableYears.length > 1 ? (
           <select
             value={currentFiscalYear}
             onChange={(e) => handleSwitchYear(Number(e.target.value))}
-            style={{ fontSize: 14, fontWeight: 600, padding: "4px 8px" }}
+            aria-label={tFormat("fiscal.year", currentFiscalYear)}
           >
             {availableYears.map((y) => (
               <option key={y.year} value={y.year}>{tFormat("fiscal.year", y.year)}</option>
             ))}
           </select>
         ) : (
-          <span style={{ fontSize: 14, fontWeight: 600 }}>{tFormat("fiscal.year", currentFiscalYear)}</span>
+          <strong>{tFormat("fiscal.year", currentFiscalYear)}</strong>
         )}
-        <button className="accounting-btn accounting-btn-sm" disabled={store.saving} onClick={handleCarryForward} title={t("fiscal.carryForward")}>
-          {t("fiscal.carryForward")}
+        <button className="accounting-link" disabled={store.saving} onClick={handleCarryForward}>
+          {t("fiscal.carryForward")} <Icon name="next" size={14} />
         </button>
       </div>
 
-      <div className="accounting-actions">
-        <button className="accounting-btn accounting-btn-primary" onClick={() => { setAiInput(""); setAiError(""); setAiAttachments([]); setShowAiModal(true); }}>
-          &#x2728; {t("ai.button")}
-        </button>
-        <button className="accounting-btn" onClick={() => {
+      <div className="accounting-entry">
+        <button className="accounting-btn accounting-btn-primary" onClick={() => {
           setEditingId(null);
           prefillForm(localDate(), "", "", [], []);
           setTxnNote("");
           setTxnDocument("");
         }}>
-          + {t("txn.new")}
+          <Icon name="plus" size={18} />{t("txn.new")}
         </button>
-        <button className="accounting-btn" onClick={() => setView("addAccount")}>
-          + {t("accounts.open")}
+        <button className="accounting-btn accounting-btn-ai" onClick={() => { setAiInput(""); setAiError(""); setAiAttachments([]); setShowAiModal(true); }}>
+          <Icon name="spark" size={18} />{t("ai.button")}
+        </button>
+      </div>
+      <div className="accounting-tools">
+        <button title={t("accounts.open")} onClick={() => setView("addAccount")}>
+          <Icon name="accounts" size={18} />{t("tools.accounts")}
         </button>
         <button
-          className="accounting-btn"
+          title={t("balance.new")}
           onClick={() => {
             setEditingBalanceIndex(null);
             setBalanceDate(localDate());
@@ -1316,10 +1315,10 @@ export function LedgerPanel(props: LedgerPanelProps) {
             setView("addBalance");
           }}
         >
-          + {t("balance.new")}
+          <Icon name="check" size={18} />{t("tools.balance")}
         </button>
-        <button className="accounting-btn" onClick={() => setView("templates")}>
-          {t("template.title")}
+        <button title={t("template.title")} onClick={() => setView("templates")}>
+          <Icon name="template" size={18} />{t("tools.templates")}
         </button>
       </div>
 
@@ -1328,10 +1327,10 @@ export function LedgerPanel(props: LedgerPanelProps) {
           <div className="accounting-dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 500 }}>
             <div className="accounting-dialog-header">
               <h3>{t("ai.title")}</h3>
-              <button className="accounting-btn accounting-btn-sm" onClick={() => setShowAiModal(false)}>×</button>
+              <button className="accounting-icon-btn" aria-label={t("close")} onClick={() => setShowAiModal(false)}>×</button>
             </div>
             <div className="accounting-dialog-body">
-              <p style={{ fontSize: 12, color: "#888", margin: "0 0 8px" }}>{t("ai.hint")}</p>
+              <p style={{ fontSize: 12, color: "var(--ac-muted)", margin: "0 0 8px" }}>{t("ai.hint")}</p>
               <div style={{ position: "relative" }}>
                 <textarea
                   ref={aiInputRef}
@@ -1342,7 +1341,6 @@ export function LedgerPanel(props: LedgerPanelProps) {
                   disabled={aiLoading}
                   autoFocus
                   rows={3}
-                  style={{ width: "100%", boxSizing: "border-box", padding: "8px 10px", border: "1px solid #444", borderRadius: 4, background: "#1e1e1e", color: "#e0e0e0", fontSize: 14, fontFamily: "inherit", resize: "vertical", minHeight: 72 }}
                 />
                 {showAc && (
                   <div className="accounting-autocomplete">
@@ -1367,7 +1365,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
                   onClick={() => aiFileInputRef.current?.click()}
                   disabled={aiLoading}
                 >
-                  &#128206; {t("ai.attach.button")}
+                  <Icon name="attach" /> {t("ai.attach.button")}
                 </button>
                 <input
                   ref={aiFileInputRef}
@@ -1401,10 +1399,10 @@ export function LedgerPanel(props: LedgerPanelProps) {
                 ))}
               </div>
               {aiLoading && (
-                <div style={{ fontSize: 12, color: "#888", marginTop: 8 }}>{t("ai.loading")}</div>
+                <div style={{ fontSize: 12, color: "var(--ac-muted)", marginTop: 8 }}>{t("ai.loading")}</div>
               )}
               {aiError && (
-                <pre className="accounting-ai-result" style={{ color: "#fca5a5" }}>{aiError}</pre>
+                <pre className="accounting-ai-result">{aiError}</pre>
               )}
             </div>
             <div className="accounting-dialog-footer">
@@ -1420,23 +1418,23 @@ export function LedgerPanel(props: LedgerPanelProps) {
       <div className="accounting-stats">
         <button
           type="button"
-          className="accounting-stat accounting-stat-button"
+          className="accounting-stat"
           onClick={() => setShowAccountsModal(true)}
         >
           <span className="accounting-stat-label">{t("accounts.list")}</span>
-          <span className="accounting-stat-value">{ledger.accounts.length}</span>
+          <span className="accounting-stat-value">{ledger.accounts.length}<Icon name="right" size={14} /></span>
         </button>
-        <div className="accounting-stat">
+        <button type="button" className="accounting-stat" onClick={() => openReport("journal")}>
           <span className="accounting-stat-label">{t("report.journal")}</span>
-          <span className="accounting-stat-value">{ledger.transactions.length}</span>
-        </div>
+          <span className="accounting-stat-value">{ledger.transactions.length}<Icon name="right" size={14} /></span>
+        </button>
         <button
           type="button"
-          className="accounting-stat accounting-stat-button"
+          className="accounting-stat"
           onClick={() => setShowBalancesModal(true)}
         >
           <span className="accounting-stat-label">{t("balance.list")}</span>
-          <span className="accounting-stat-value">{balanceDirectives.length}</span>
+          <span className="accounting-stat-value">{balanceDirectives.length}<Icon name="right" size={14} /></span>
         </button>
       </div>
 
@@ -1467,6 +1465,8 @@ export function LedgerPanel(props: LedgerPanelProps) {
           const amountPosting = txn.postings.find((p) => p.amount !== null && p.amount > 0)
             || txn.postings.find((p) => p.amount !== null);
           const amount = amountPosting?.amount ?? null;
+          const kind = txn.postings.some(p => p.account.startsWith("Income:")) ? "income"
+            : txn.postings.some(p => p.account.startsWith("Expenses:")) ? "expenses" : "transfer";
           const accountSummary = txn.postings
             .slice(0, 2)
             .map((p) => tAccount(p.account))
@@ -1476,19 +1476,20 @@ export function LedgerPanel(props: LedgerPanelProps) {
               key={txn.id}
               type="button"
               className="accounting-recent-txn-item"
+              title={[txn.payee, txn.narration, accountSummary].filter(Boolean).join(" · ")}
               disabled={txn.generatedPad} onClick={() => setState({ editingTxnId: txn.id })}
             >
-              <span className="accounting-recent-txn-date">{displayDate(txn.date)}</span>
-              <span className="accounting-recent-txn-main">
-                {txn.payee && <span className="accounting-recent-txn-payee">{txn.payee}</span>}
-                <span className="accounting-recent-txn-narration">{txn.narration}</span>
-                {accountSummary && <span className="accounting-recent-txn-accounts">{accountSummary}</span>}
+              <span className={`accounting-symbol accounting-tone-${kind}`}><Icon name={kind} size={17} /></span>
+              <span className="accounting-recent-main">
+                <strong>{txn.payee || txn.narration || accountSummary}</strong>
+                <span>{[txn.payee && txn.narration, accountSummary].filter(Boolean).join(" · ")}</span>
               </span>
-              {amount !== null && amountPosting && (
-                <span className="accounting-recent-txn-amount">
-                  {formatNum(Math.abs(amount), settings.decimalPlaces)} {amountPosting.currency}
-                </span>
-              )}
+              <span className="accounting-recent-end">
+                {amount !== null && amountPosting && (
+                  <strong>{formatNum(Math.abs(amount), settings.decimalPlaces)} {currencyLabel(amountPosting.currency)}</strong>
+                )}
+                <span>{displayDate(txn.date)}</span>
+              </span>
             </button>
           );
         })}
@@ -1499,33 +1500,33 @@ export function LedgerPanel(props: LedgerPanelProps) {
           <div className="accounting-dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
             <div className="accounting-dialog-header">
               <h3>{t("accounts.list")}</h3>
-              <button className="accounting-btn accounting-btn-sm" onClick={() => setShowAccountsModal(false)}>×</button>
+              <button className="accounting-icon-btn" aria-label={t("close")} onClick={() => setShowAccountsModal(false)}>×</button>
             </div>
             <div className="accounting-dialog-body">
               <div className="accounting-account-list accounting-account-list-modal">
                 {ledger.accounts.map((a) => (
                   <div
                     key={a.name}
-                    className="accounting-account-item accounting-account-item-clickable"
-                    onClick={() => {
+                    className="accounting-account-item"
+                  >
+                    <button className="accounting-account-open" onClick={() => {
                       openGeneralLedger(a.name);
                       setShowAccountsModal(false);
-                    }}
-                  >
-                    <span className={`accounting-account-type accounting-type-${a.type.toLowerCase()}`}>
-                      {t(`account.${a.type.toLowerCase()}.short`)}
-                    </span>
-                    <span className="accounting-account-name">{tAccount(a.name)}</span>
+                    }}>
+                      <span className={`accounting-account-type accounting-type-${a.type.toLowerCase()}`}>
+                        {t(`account.${a.type.toLowerCase()}`)}
+                      </span>
+                      <span className="accounting-account-name">{tAccount(a.name)}</span>
+                    </button>
                     <button
-                      className="accounting-account-rename-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
+                      className="accounting-icon-btn" aria-label={t("rename")}
+                      onClick={() => {
                         setShowAccountsModal(false);
                         setRenameTarget({ target: "account", oldName: a.name });
                       }}
                       title={t("rename")}
                     >
-                      ✎
+                      <Icon name="edit" size={14} />
                     </button>
                   </div>
                 ))}
@@ -1540,7 +1541,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
           <div className="accounting-dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
             <div className="accounting-dialog-header">
               <h3>{t("balance.list")}</h3>
-              <button className="accounting-btn accounting-btn-sm" onClick={() => setShowBalancesModal(false)}>×</button>
+              <button className="accounting-icon-btn" aria-label={t("close")} onClick={() => setShowBalancesModal(false)}>×</button>
             </div>
             <div className="accounting-dialog-body">
               <div className="accounting-balance-list">
@@ -1576,16 +1577,17 @@ export function LedgerPanel(props: LedgerPanelProps) {
         />
       )}
 
-      <div className="accounting-actions" style={{ marginTop: 16 }}>
-        <button className="accounting-btn accounting-btn-primary" onClick={() => setShowImport(true)}>
-          {t("import.csv")}
+      <h4>{t("tools.data")}</h4>
+      <div className="accounting-io">
+        <button className="accounting-btn" onClick={() => setShowImport(true)}>
+          <Icon name="upload" />{t("import.csv")}
         </button>
         <button className="accounting-btn" onClick={handleExportFreeeCSV} disabled={exporting}>
-          {exporting ? t("export.exporting") : t("export.freeeCSV")}
+          <Icon name="download" />{exporting ? t("export.exporting") : t("export.freeeCSV")}
         </button>
         {api.sheets && (
           <button className="accounting-btn" onClick={handleExportGoogleSheets} disabled={exporting}>
-            {exporting ? t("export.exporting") : t("export.googleSheets")}
+            <Icon name="download" />{exporting ? t("export.exporting") : t("export.googleSheets")}
           </button>
         )}
       </div>

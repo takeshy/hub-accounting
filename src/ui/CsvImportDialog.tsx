@@ -130,7 +130,7 @@ export function CsvImportDialog({ ledger, settings, onImport, onClose }: CsvImpo
       <div className="accounting-dialog" onClick={(e) => e.stopPropagation()}>
         <div className="accounting-dialog-header">
           <h3>{t("import.csv")}</h3>
-          <button className="accounting-btn accounting-btn-sm" onClick={onClose}>×</button>
+          <button className="accounting-icon-btn" aria-label={t("close")} onClick={onClose}>×</button>
         </div>
 
         <div className="accounting-dialog-body">

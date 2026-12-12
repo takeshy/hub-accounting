@@ -50,7 +50,7 @@ export function RenameDialog(props: RenameDialogProps) {
       <div className="accounting-dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 400 }}>
         <div className="accounting-dialog-header">
           <h3>{t(titleKey)}</h3>
-          <button className="accounting-btn accounting-btn-sm" onClick={onClose}>×</button>
+          <button className="accounting-icon-btn" aria-label={t("close")} onClick={onClose}>×</button>
         </div>
         <div className="accounting-dialog-body">
           <div className="accounting-form">

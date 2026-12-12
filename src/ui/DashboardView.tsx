@@ -1,19 +1,9 @@
-/**
- * DashboardView - Fava-inspired financial dashboard with SVG charts.
- */
-
-import { displayDate } from "../store";
 import * as React from "react";
-import { t, tAccount } from "../i18n";
+import { getLanguage, t, tAccount, tFormat } from "../i18n";
 import { formatNum, currencyLabel } from "../format";
 import { LedgerData } from "../types";
-import {
-  generateDashboardData,
-  DashboardData,
-  MonthlySummary,
-  NetWorthPoint,
-  ExpenseCategory,
-} from "../core/reports";
+import { ExpenseCategory, generateDashboardData } from "../core/reports";
+import { Icon } from "./Icon";
 
 interface DashboardViewProps {
   ledger: LedgerData;
@@ -23,420 +13,244 @@ interface DashboardViewProps {
   decimals: number;
 }
 
-/** Short month label: "2024-01" -> "1月" or "Jan" */
-function shortMonth(month: string): string {
-  const m = parseInt(month.split("-")[1], 10);
-  return `${m}`;
-}
-
 export function DashboardView({ ledger, dateFrom, dateTo, currency, decimals }: DashboardViewProps) {
   const data = React.useMemo(
     () => generateDashboardData(ledger, dateFrom, dateTo, currency),
     [ledger, dateFrom, dateTo, currency]
   );
-
-  const netIncome = data.totalIncome - data.totalExpenses;
+  const months = data.monthlySummary.map(d => d.month);
+  const income = data.monthlySummary.map(d => d.income);
+  const expenses = data.monthlySummary.map(d => d.expenses);
+  const worth = data.netWorth.map(d => d.netWorth);
+  const cards = [
+    { icon: "income", label: t("account.income"), total: data.totalIncome, series: income },
+    { icon: "expenses", label: t("account.expenses"), total: data.totalExpenses, series: expenses },
+    { icon: "profit", label: t("report.netIncome"), total: data.totalIncome - data.totalExpenses,
+      series: data.monthlySummary.map(d => d.income - d.expenses) },
+    { icon: "wallet", label: t("dashboard.netWorth"), total: data.currentNetWorth, series: worth },
+  ] as const;
+  const unit = currencyLabel(currency);
+  const money = (value: number) => `${formatNum(value, decimals)} ${unit}`;
+  const hasTransactions = ledger.transactions.some(txn => txn.date >= dateFrom && txn.date <= dateTo);
 
   return (
-    <div className="accounting-report">
-      <h3>{t("report.dashboard")} ({displayDate(dateFrom)} ~ {displayDate(dateTo)})</h3>
-
-      {/* Summary cards */}
+    <div className="accounting-dashboard">
       <div className="accounting-dashboard-cards">
-        <div className="accounting-dashboard-card">
-          <span className="accounting-dashboard-card-label">{t("account.income")}</span>
-          <span className="accounting-dashboard-card-value accounting-color-income">
-            {formatNum(data.totalIncome, decimals)} {currencyLabel(currency)}
-          </span>
-        </div>
-        <div className="accounting-dashboard-card">
-          <span className="accounting-dashboard-card-label">{t("account.expenses")}</span>
-          <span className="accounting-dashboard-card-value accounting-color-expenses">
-            {formatNum(data.totalExpenses, decimals)} {currencyLabel(currency)}
-          </span>
-        </div>
-        <div className="accounting-dashboard-card">
-          <span className="accounting-dashboard-card-label">{t("report.netIncome")}</span>
-          <span className={`accounting-dashboard-card-value ${netIncome < 0 ? "accounting-negative" : "accounting-color-income"}`}>
-            {formatNum(netIncome, decimals)} {currencyLabel(currency)}
-          </span>
-        </div>
-        <div className="accounting-dashboard-card">
-          <span className="accounting-dashboard-card-label">{t("dashboard.netWorth")}</span>
-          <span className={`accounting-dashboard-card-value ${data.currentNetWorth < 0 ? "accounting-negative" : "accounting-color-assets"}`}>
-            {formatNum(data.currentNetWorth, decimals)} {currencyLabel(currency)}
-          </span>
-        </div>
+        {cards.map(card => (
+          <div key={card.icon} className={`accounting-dashboard-card accounting-tone-${card.icon}`}>
+            <div className="accounting-dashboard-label">
+              <span className="accounting-symbol"><Icon name={card.icon} size={17} /></span>
+              {card.label}
+            </div>
+            <div className={`accounting-value${card.total < 0 ? " accounting-negative" : ""}`}>
+              {formatNum(card.total, decimals)} <small>{unit}</small>
+            </div>
+            {hasTransactions && card.series.length > 1 && <Sparkline values={card.series} />}
+          </div>
+        ))}
       </div>
 
-      {/* Monthly income vs expenses bar chart */}
-      {data.monthlySummary.length > 0 && (
+      {!hasTransactions && <div className="accounting-empty-state">{t("dashboard.empty")}</div>}
+      {hasTransactions && months.length > 0 && (
         <div className="accounting-report-section">
-          <h4>{t("dashboard.incomeExpenses")}</h4>
-          <BarChart data={data.monthlySummary} decimals={decimals} currency={currency} />
+          <div className="accounting-chart-header">
+            <h4>{t("dashboard.incomeExpenses")}</h4>
+            <div className="accounting-chart-legend">
+              <span className="accounting-tone-income"><i />{t("account.income")}</span>
+              <span className="accounting-tone-expenses"><i />{t("account.expenses")}</span>
+            </div>
+          </div>
+          <MonthlyChart months={months} money={money} series={[income, expenses]} />
         </div>
       )}
-
-      {/* Net worth trend */}
-      {data.netWorth.length > 1 && (
-        <div className="accounting-report-section">
-          <h4>{t("dashboard.netWorthTrend")}</h4>
-          <LineChart data={data.netWorth} decimals={decimals} currency={currency} />
-        </div>
-      )}
-
-      {/* Expense breakdown */}
-      {data.expenseBreakdown.length > 0 && (
-        <div className="accounting-report-section">
-          <h4>{t("dashboard.expenseBreakdown")}</h4>
-          <DonutChart data={data.expenseBreakdown} decimals={decimals} currency={currency} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ─── Bar Chart ──────────────────────────────────────────────────────────────
-
-const BAR_COLORS = { income: "#6ee7b7", expenses: "#fbbf24" };
-
-function BarChart({
-  data,
-  decimals,
-  currency,
-}: {
-  data: MonthlySummary[];
-  decimals: number;
-  currency: string;
-}) {
-  const [hover, setHover] = React.useState<{ idx: number; type: "income" | "expenses" } | null>(null);
-
-  const W = 600;
-  const H = 260;
-  const padL = 64;
-  const padR = 16;
-  const padT = 16;
-  const padB = 32;
-  const chartW = W - padL - padR;
-  const chartH = H - padT - padB;
-
-  const maxVal = Math.max(...data.flatMap((d) => [d.income, d.expenses]), 1);
-  const barGroupW = chartW / data.length;
-  const barW = Math.max(Math.min(barGroupW * 0.35, 28), 4);
-  const gap = Math.max(barW * 0.15, 2);
-
-  // Y-axis ticks
-  const ticks = niceYTicks(maxVal, 5);
-  const yMax = ticks[ticks.length - 1];
-
-  const yScale = (v: number) => padT + chartH - (v / yMax) * chartH;
-  const xCenter = (i: number) => padL + barGroupW * i + barGroupW / 2;
-
-  return (
-    <div className="accounting-chart-container">
-      <svg viewBox={`0 0 ${W} ${H}`} className="accounting-chart-svg">
-        {/* Grid lines */}
-        {ticks.map((tick) => (
-          <g key={tick}>
-            <line
-              x1={padL} y1={yScale(tick)} x2={W - padR} y2={yScale(tick)}
-              stroke="#333" strokeWidth="1"
-            />
-            <text x={padL - 8} y={yScale(tick) + 4} textAnchor="end" fill="#888" fontSize="10">
-              {formatCompact(tick)}
-            </text>
-          </g>
-        ))}
-
-        {/* Bars */}
-        {data.map((d, i) => {
-          const cx = xCenter(i);
-          const incomeH = (d.income / yMax) * chartH;
-          const expenseH = (d.expenses / yMax) * chartH;
-          return (
-            <g key={d.month}>
-              {/* Income bar */}
-              <rect
-                x={cx - barW - gap / 2} y={yScale(d.income)}
-                width={barW} height={incomeH}
-                fill={BAR_COLORS.income}
-                rx="2"
-                opacity={hover && !(hover.idx === i && hover.type === "income") ? 0.4 : 1}
-                onMouseEnter={() => setHover({ idx: i, type: "income" })}
-                onMouseLeave={() => setHover(null)}
-              />
-              {/* Expenses bar */}
-              <rect
-                x={cx + gap / 2} y={yScale(d.expenses)}
-                width={barW} height={expenseH}
-                fill={BAR_COLORS.expenses}
-                rx="2"
-                opacity={hover && !(hover.idx === i && hover.type === "expenses") ? 0.4 : 1}
-                onMouseEnter={() => setHover({ idx: i, type: "expenses" })}
-                onMouseLeave={() => setHover(null)}
-              />
-              {/* Month label */}
-              <text
-                x={cx} y={H - padB + 16}
-                textAnchor="middle" fill="#888" fontSize="10"
-              >
-                {shortMonth(d.month)}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Baseline */}
-        <line x1={padL} y1={yScale(0)} x2={W - padR} y2={yScale(0)} stroke="#555" strokeWidth="1" />
-      </svg>
-
-      {/* Tooltip */}
-      {hover && (
-        <div className="accounting-chart-tooltip">
-          <strong>{data[hover.idx].month}</strong>
-          <br />
-          {hover.type === "income" ? t("account.income") : t("account.expenses")}:{" "}
-          {formatNum(hover.type === "income" ? data[hover.idx].income : data[hover.idx].expenses, decimals)} {currencyLabel(currency)}
-        </div>
-      )}
-
-      {/* Legend */}
-      <div className="accounting-chart-legend">
-        <span className="accounting-chart-legend-item">
-          <span className="accounting-chart-legend-dot" style={{ background: BAR_COLORS.income }} />
-          {t("account.income")}
-        </span>
-        <span className="accounting-chart-legend-item">
-          <span className="accounting-chart-legend-dot" style={{ background: BAR_COLORS.expenses }} />
-          {t("account.expenses")}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-// ─── Line Chart ─────────────────────────────────────────────────────────────
-
-function LineChart({
-  data,
-  decimals,
-  currency,
-}: {
-  data: NetWorthPoint[];
-  decimals: number;
-  currency: string;
-}) {
-  const [hoverIdx, setHoverIdx] = React.useState<number | null>(null);
-
-  const W = 600;
-  const H = 240;
-  const padL = 64;
-  const padR = 16;
-  const padT = 16;
-  const padB = 32;
-  const chartW = W - padL - padR;
-  const chartH = H - padT - padB;
-
-  const values = data.map((d) => d.netWorth);
-  const minVal = Math.min(...values, 0);
-  const maxVal = Math.max(...values, 0);
-
-  const ticks = niceYTicks(Math.max(Math.abs(minVal), Math.abs(maxVal)), 5);
-  const yMin = minVal < 0 ? -ticks[ticks.length - 1] : 0;
-  const yMaxTick = ticks[ticks.length - 1];
-  const yRange = yMaxTick - yMin;
-
-  const yScale = (v: number) => padT + chartH - ((v - yMin) / yRange) * chartH;
-  const xScale = (i: number) => padL + (i / Math.max(data.length - 1, 1)) * chartW;
-
-  // Build path
-  const points = data.map((d, i) => `${xScale(i)},${yScale(d.netWorth)}`);
-  const linePath = `M${points.join("L")}`;
-  const areaPath = `${linePath}L${xScale(data.length - 1)},${yScale(0)}L${xScale(0)},${yScale(0)}Z`;
-
-  // All y-ticks (positive and negative), always include 0
-  const allTicks = minVal < 0
-    ? [...ticks.map((v) => -v).reverse(), 0, ...ticks]
-    : [0, ...ticks];
-
-  return (
-    <div className="accounting-chart-container">
-      <svg viewBox={`0 0 ${W} ${H}`} className="accounting-chart-svg">
-        {/* Grid */}
-        {allTicks.map((tick) => {
-          if (tick < yMin || tick > yMaxTick) return null;
-          return (
-            <g key={tick}>
-              <line
-                x1={padL} y1={yScale(tick)} x2={W - padR} y2={yScale(tick)}
-                stroke={tick === 0 ? "#555" : "#333"} strokeWidth="1"
-              />
-              <text x={padL - 8} y={yScale(tick) + 4} textAnchor="end" fill="#888" fontSize="10">
-                {formatCompact(tick)}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Area fill */}
-        <path d={areaPath} fill="#93c5fd" opacity="0.12" />
-        {/* Line */}
-        <path d={linePath} fill="none" stroke="#93c5fd" strokeWidth="2" />
-
-        {/* Data points & hover targets */}
-        {data.map((d, i) => (
-          <g key={d.month}>
-            <circle
-              cx={xScale(i)} cy={yScale(d.netWorth)} r={hoverIdx === i ? 5 : 3}
-              fill="#93c5fd" stroke="#1e1e1e" strokeWidth="2"
-            />
-            {/* Invisible hover target */}
-            <rect
-              x={xScale(i) - (chartW / data.length) / 2}
-              y={padT} width={chartW / data.length} height={chartH}
-              fill="transparent"
-              onMouseEnter={() => setHoverIdx(i)}
-              onMouseLeave={() => setHoverIdx(null)}
-            />
-          </g>
-        ))}
-
-        {/* X-axis labels */}
-        {data.map((d, i) => {
-          // Show every label if few months, otherwise skip
-          const step = data.length > 12 ? Math.ceil(data.length / 12) : 1;
-          if (i % step !== 0 && i !== data.length - 1) return null;
-          return (
-            <text
-              key={d.month} x={xScale(i)} y={H - padB + 16}
-              textAnchor="middle" fill="#888" fontSize="10"
-            >
-              {shortMonth(d.month)}
-            </text>
-          );
-        })}
-      </svg>
-
-      {/* Tooltip */}
-      {hoverIdx !== null && (
-        <div className="accounting-chart-tooltip">
-          <strong>{data[hoverIdx].month}</strong>
-          <br />
-          {t("dashboard.netWorth")}: {formatNum(data[hoverIdx].netWorth, decimals)} {currencyLabel(currency)}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ─── Donut Chart ────────────────────────────────────────────────────────────
-
-const DONUT_COLORS = [
-  "#fbbf24", "#f87171", "#34d399", "#60a5fa", "#a78bfa",
-  "#fb923c", "#f472b6", "#2dd4bf", "#818cf8", "#facc15",
-  "#4ade80", "#38bdf8", "#c084fc", "#fb7185", "#fcd34d",
-];
-
-function DonutChart({
-  data,
-  decimals,
-  currency,
-}: {
-  data: ExpenseCategory[];
-  decimals: number;
-  currency: string;
-}) {
-  const [hoverIdx, setHoverIdx] = React.useState<number | null>(null);
-
-  const size = 200;
-  const cx = size / 2;
-  const cy = size / 2;
-  const outerR = 80;
-  const innerR = 50;
-
-  const total = data.reduce((s, d) => s + d.amount, 0);
-
-  // Build arcs
-  let startAngle = -Math.PI / 2;
-  const arcs = data.map((d, i) => {
-    const fraction = total > 0 ? d.amount / total : 0;
-    // Cap at just under 2*PI to avoid SVG arc full-circle rendering as nothing
-    const angle = Math.min(fraction * Math.PI * 2, Math.PI * 2 - 0.001);
-    const endAngle = startAngle + angle;
-
-    const x1 = cx + outerR * Math.cos(startAngle);
-    const y1 = cy + outerR * Math.sin(startAngle);
-    const x2 = cx + outerR * Math.cos(endAngle);
-    const y2 = cy + outerR * Math.sin(endAngle);
-    const ix1 = cx + innerR * Math.cos(endAngle);
-    const iy1 = cy + innerR * Math.sin(endAngle);
-    const ix2 = cx + innerR * Math.cos(startAngle);
-    const iy2 = cy + innerR * Math.sin(startAngle);
-
-    const largeArc = angle > Math.PI ? 1 : 0;
-
-    const path = [
-      `M${x1},${y1}`,
-      `A${outerR},${outerR} 0 ${largeArc} 1 ${x2},${y2}`,
-      `L${ix1},${iy1}`,
-      `A${innerR},${innerR} 0 ${largeArc} 0 ${ix2},${iy2}`,
-      "Z",
-    ].join(" ");
-
-    startAngle = endAngle;
-    return { path, color: DONUT_COLORS[i % DONUT_COLORS.length] };
-  });
-
-  return (
-    <div className="accounting-donut-container">
-      <div className="accounting-donut-chart">
-        <svg viewBox={`0 0 ${size} ${size}`} className="accounting-chart-svg accounting-donut-svg">
-          {arcs.map((arc, i) => (
-            <path
-              key={i}
-              d={arc.path}
-              fill={arc.color}
-              opacity={hoverIdx !== null && hoverIdx !== i ? 0.35 : 1}
-              stroke="#1a1a1a"
-              strokeWidth="1.5"
-              onMouseEnter={() => setHoverIdx(i)}
-              onMouseLeave={() => setHoverIdx(null)}
-            />
-          ))}
-          {/* Center text */}
-          <text x={cx} y={cy - 6} textAnchor="middle" fill="#888" fontSize="9">
-            {t("report.total")}
-          </text>
-          <text x={cx} y={cy + 10} textAnchor="middle" fill="#e0e0e0" fontSize="12" fontWeight="600">
-            {formatCompact(total)}
-          </text>
-        </svg>
-
-        {hoverIdx !== null && (
-          <div className="accounting-chart-tooltip">
-            <strong>{tAccount(data[hoverIdx].account)}</strong>
-            <br />
-            {formatNum(data[hoverIdx].amount, decimals)} {currencyLabel(currency)} ({data[hoverIdx].percentage.toFixed(1)}%)
+      <div className="accounting-chart-pair">
+        {hasTransactions && worth.length > 1 && (
+          <div className="accounting-report-section">
+            <h4>{t("dashboard.netWorthTrend")}</h4>
+            <MonthlyChart months={months} money={money} series={[worth]} />
+          </div>
+        )}
+        {data.expenseBreakdown.length > 0 && (
+          <div className="accounting-report-section">
+            <h4>{t("dashboard.expenseBreakdown")}</h4>
+            <DonutChart data={data.expenseBreakdown} decimals={decimals} unit={unit} />
           </div>
         )}
       </div>
+    </div>
+  );
+}
 
+function AreaGradient({ id }: { id: string }) {
+  return (
+    <defs>
+      <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="currentColor" stopOpacity=".24" />
+        <stop offset="100%" stopColor="currentColor" stopOpacity=".01" />
+      </linearGradient>
+    </defs>
+  );
+}
+
+function Sparkline({ values }: { values: number[] }) {
+  const id = React.useId();
+  const min = Math.min(...values);
+  const range = Math.max(...values) - min;
+  const path = values.map((value, i) =>
+    `${i ? "L" : "M"}${100 * i / (values.length - 1)},${range ? 29 - (value - min) / range * 24 : 18}`
+  ).join("");
+  return (
+    <svg className="accounting-sparkline" viewBox="0 0 100 36" preserveAspectRatio="none" aria-hidden="true">
+      <AreaGradient id={id} />
+      <path d={`${path}V36H0Z`} fill={`url(#${id})`} />
+      <path d={path} stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+/** Scale the plot to the host pane without scaling axis text or pointer targets. */
+function MonthlyChart({ months, series, money }: {
+  months: string[];
+  series: [number[]] | [number[], number[]];
+  money: (value: number) => string;
+}) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const gradient = React.useId();
+  const [width, setWidth] = React.useState(500);
+  const [active, setActive] = React.useState<number | null>(null);
+  React.useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.round(entry.contentRect.width)));
+    observer.observe(ref.current!);
+    return () => observer.disconnect();
+  }, []);
+
+  const line = series.length === 1;
+  const labels = line ? [t("dashboard.netWorth")] : [t("account.income"), t("account.expenses")];
+  const values = series.flat();
+  const min = Math.min(0, ...values);
+  const max = Math.max(0, ...values);
+  const rough = (max - min) / 4 || 1;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const step = ([1, 2, 2.5, 5, 10].find(n => n * power >= rough) ?? 10) * power;
+  const low = Math.floor(min / step);
+  const high = max === min ? 1 : Math.ceil(max / step);
+  const ticks = Array.from({ length: high - low + 1 }, (_, i) => (low + i) * step);
+  const left = Math.max(...ticks.map(n => compact(n).length)) * 7 + 12;
+  const top = 12;
+  const bottom = line ? 162 : width > 600 ? 210 : 178;
+  const right = months.length > 12 ? 26 : 18;
+  const plot = Math.max(width - left - (line ? right : 4), 1);
+  const slot = plot / (line ? months.length - 1 : months.length);
+  const x = (i: number) => left + slot * (i + (line ? 0 : 0.5));
+  const y = (v: number) => top + (bottom - top) * (high - v / step) / (high - low);
+  const barWidth = Math.min(26, slot * 0.31);
+  const gap = Math.min(4, slot * 0.09);
+  const labelStep = Math.max(1, Math.ceil((months.length > 12 ? 54 : 36) / slot));
+  const path = line ? series[0].map((v, i) => `${i ? "L" : "M"}${x(i)},${y(v)}`).join("") : "";
+  const selected = active !== null && active < months.length ? active : null;
+  const description = selected === null ? "" : [
+    months[selected], ...series.map((s, i) => `${labels[i]} ${money(s[selected])}`),
+  ].join("\n");
+
+  return (
+    <div className="accounting-chart-container" ref={ref}>
+      <svg width="100%" height={bottom + 30} tabIndex={0} role="slider"
+        aria-label={line ? t("dashboard.netWorthTrend") : t("dashboard.incomeExpenses")}
+        aria-valuemin={1} aria-valuemax={months.length} aria-valuenow={(selected ?? 0) + 1}
+        aria-valuetext={description || months[0]}
+        onPointerMove={event => {
+          const pos = event.clientX - event.currentTarget.getBoundingClientRect().left;
+          setActive(Math.min(months.length - 1, Math.max(0, Math.round((pos - x(0)) / slot))));
+        }}
+        onPointerLeave={() => setActive(null)}
+        onFocus={() => setActive(selected ?? 0)} onBlur={() => setActive(null)}
+        onKeyDown={event => {
+          if (event.key === "ArrowLeft") setActive(Math.max(0, (selected ?? 0) - 1));
+          else if (event.key === "ArrowRight") setActive(Math.min(months.length - 1, (selected ?? 0) + 1));
+          else if (event.key === "Escape") setActive(null);
+          else return;
+          event.preventDefault();
+        }}
+      >
+        <AreaGradient id={gradient} />
+        {ticks.map(tick => (
+          <g key={tick}>
+            <line x1={left} y1={y(tick)} x2={left + plot} y2={y(tick)}
+              stroke="var(--ac-border)" strokeDasharray={tick === 0 ? undefined : "4 4"} />
+            <text x={left - 10} y={y(tick) + 4} textAnchor="end">{compact(tick)}</text>
+          </g>
+        ))}
+        {line && (
+          <>
+            <path d={`${path}V${bottom}H${left}Z`} fill={`url(#${gradient})`} />
+            <path d={path} stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round" fill="none" />
+          </>
+        )}
+        {months.map((month, i) => (
+          <g key={month}>
+            {selected === i && <line x1={x(i)} x2={x(i)} y1={top} y2={bottom}
+              stroke="var(--ac-muted)" strokeDasharray="3 3" />}
+            {line ? (
+              (slot > 12 || selected === i) &&
+              <circle cx={x(i)} cy={y(series[0][i])} r={selected === i ? 5 : 3.6}
+                fill="currentColor" stroke="var(--ac-surface)" strokeWidth={1.6} />
+            ) : series.map((s, j) => (
+              <rect key={j} x={x(i) + (j ? gap / 2 : -barWidth - gap / 2)}
+                y={Math.min(y(s[i]), y(0))} width={barWidth} height={Math.abs(y(0) - y(s[i]))}
+                rx={Math.min(barWidth / 3, 4)} fill={j ? "var(--ac-expenses)" : "var(--ac-income)"}
+                opacity={selected === null || selected === i ? 1 : 0.48} />
+            ))}
+            {(months.length - 1 - i) % labelStep === 0 && (
+              <text x={Math.min(x(i), width - right)} y={bottom + 21} textAnchor="middle">
+                {months.length > 12 ? month : tFormat("dashboard.month", Number(month.slice(5)))}
+              </text>
+            )}
+          </g>
+        ))}
+      </svg>
+      {selected !== null && (
+        <div className="accounting-chart-tooltip" style={x(selected) > width / 2 ? { left: 8 } : { right: 8 }}>
+          {description}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const colors = ["#536ff0", "#18b6a0", "#ff9955", "#9875e9", "#ee7298", "#43afdf", "#d9ac42", "#7590b2"];
+
+function DonutChart({ data, decimals, unit }: { data: ExpenseCategory[]; decimals: number; unit: string }) {
+  const [hover, setHover] = React.useState<number | null>(null);
+  const total = data.reduce((sum, d) => sum + d.amount, 0);
+  const selected = hover === null ? undefined : data[hover];
+  let offset = 0;
+  return (
+    <div className="accounting-donut-container" onMouseLeave={() => setHover(null)}>
+      <svg viewBox="0 0 140 140" className="accounting-donut-chart" aria-hidden="true" onMouseLeave={() => setHover(null)}>
+        {data.map((d, i) => {
+          const start = offset;
+          offset += d.percentage;
+          return (
+            <circle key={d.account} cx="70" cy="70" r="58" pathLength="100" transform="rotate(-90 70 70)"
+              fill="none" stroke={colors[i % colors.length]} strokeWidth={hover === i ? 21 : 17}
+              strokeDasharray={`${d.percentage} 100`} strokeDashoffset={-start}
+              opacity={selected && hover !== i ? 0.4 : 1} onMouseEnter={() => setHover(i)}>
+              <title>{tAccount(d.account)} {formatNum(d.amount, decimals)} {unit}</title>
+            </circle>
+          );
+        })}
+        <text x="70" y="64" textAnchor="middle">{selected ? `${selected.percentage.toFixed(1)}%` : t("report.total")}</text>
+        <text x="70" y="84" textAnchor="middle">{compact(selected?.amount ?? total)}</text>
+      </svg>
       <div className="accounting-donut-legend">
         {data.map((d, i) => (
-          <div
-            key={d.account}
-            className={`accounting-donut-legend-row ${hoverIdx === i ? "accounting-donut-legend-active" : ""}`}
-            onMouseEnter={() => setHoverIdx(i)}
-            onMouseLeave={() => setHoverIdx(null)}
-          >
-            <span
-              className="accounting-chart-legend-dot"
-              style={{ background: DONUT_COLORS[i % DONUT_COLORS.length] }}
-            />
-            <span className="accounting-donut-legend-name">{tAccount(d.account)}</span>
-            <span className="accounting-donut-legend-value">
-              {formatNum(d.amount, decimals)} <span className="accounting-donut-legend-pct">({d.percentage.toFixed(1)}%)</span>
-            </span>
+          <div key={d.account} className="accounting-donut-row" data-active={hover === i}
+            onMouseEnter={() => setHover(i)} title={`${tAccount(d.account)} · ${formatNum(d.amount, decimals)} ${unit}`}>
+            <i style={{ background: colors[i % colors.length] }} />
+            <span>{tAccount(d.account)}</span>
+            <strong>{formatNum(d.amount, decimals)}</strong>
+            <small>{d.percentage.toFixed(1)}%</small>
           </div>
         ))}
       </div>
@@ -444,34 +258,11 @@ function DonutChart({
   );
 }
 
-// ─── Utilities ──────────────────────────────────────────────────────────────
+const compactFormats = {
+  en: new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 3 }),
+  ja: new Intl.NumberFormat("ja", { notation: "compact", maximumSignificantDigits: 3 }),
+};
 
-/** Generate nice y-axis tick values */
-function niceYTicks(maxVal: number, count: number): number[] {
-  if (maxVal <= 0) return [1];
-  const rough = maxVal / count;
-  const pow = Math.pow(10, Math.floor(Math.log10(rough)));
-  const nice = rough / pow;
-  let step: number;
-  if (nice <= 1) step = pow;
-  else if (nice <= 2) step = 2 * pow;
-  else if (nice <= 5) step = 5 * pow;
-  else step = 10 * pow;
-
-  const ticks: number[] = [];
-  for (let i = 1; i <= Math.ceil(maxVal / step); i++) {
-    ticks.push(i * step);
-  }
-  return ticks.length > 0 ? ticks : [Math.ceil(maxVal)];
-}
-
-/** Compact number format (e.g., 1,234,567 -> "1.2M") */
-function formatCompact(n: number): string {
-  const abs = Math.abs(n);
-  const sign = n < 0 ? "-" : "";
-  if (abs >= 1_000_000_000) return `${sign}${(abs / 1_000_000_000).toFixed(1)}B`;
-  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(1)}M`;
-  if (abs >= 10_000) return `${sign}${(abs / 1_000).toFixed(0)}K`;
-  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(1)}K`;
-  return `${sign}${abs}`;
+function compact(value: number) {
+  return compactFormats[getLanguage()].format(value);
 }

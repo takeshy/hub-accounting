@@ -3,7 +3,8 @@
  */
 
 import * as React from "react";
-import { t, setLanguage } from "../i18n";
+import { t } from "../i18n";
+import { useLanguage } from "./useLanguage";
 import { setState } from "../store";
 import { AccountingSettings, DEFAULT_SETTINGS } from "../types";
 
@@ -23,9 +24,7 @@ interface SettingsPanelProps {
 export function SettingsPanel(props: SettingsPanelProps) {
   const [settings, setLocalSettings] = React.useState<AccountingSettings>(DEFAULT_SETTINGS);
 
-  React.useEffect(() => {
-    if (props.language) setLanguage(props.language);
-  }, [props.language]);
+  useLanguage(props.language ?? props.api.language);
 
   React.useEffect(() => {
     (async () => {

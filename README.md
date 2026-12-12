@@ -1,6 +1,9 @@
 # Accounting - Double-Entry Bookkeeping
 
-![Accounting](docs/accounting.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/accounting-dark.png">
+  <img src="docs/accounting.png" alt="Dashboard and sidebar with a sample ledger">
+</picture>
 
 A shared [KiokuFlow](https://github.com/takeshy/kiokuflow) and [KiokuFlow Desktop](https://github.com/takeshy/kiokuflow-desktop) plugin for Beancount-compatible double-entry bookkeeping. Manage accounts, record transactions, and generate financial reports — all in plain text.
 
@@ -13,6 +16,7 @@ A shared [KiokuFlow](https://github.com/takeshy/kiokuflow) and [KiokuFlow Deskto
 - **Chart of accounts** — hierarchical accounts with five types: Assets, Liabilities, Income, Expenses, Equity
 - **Transaction entry** — sidebar form with payee, narration, multiple postings, tags, and links
 - **Auto-balancing** — leave one posting amount blank and it fills automatically
+- **Dashboard** — compare monthly income and expenses, track net worth, and see spending by account. The layout adapts to the pane width and follows the host theme.
 - **Financial reports** — balance sheet, income statement, trial balance
 - **Validation** — unbalanced transactions, missing accounts, closed account usage, balance assertions
 - **Beancount directives** — open, close, balance, pad, commodity, option
@@ -31,9 +35,9 @@ The same GitHub Release is used by both hosts. KiokuFlow loads `main.js` directl
 
 1. Open the Accounting panel in the KiokuFlow sidebar
 2. Click **New Ledger** to create a ledger with default accounts, or open an existing `.beancount` file
-3. Add accounts via **Open Account** — choose a type (Assets, Liabilities, etc.) and name
+3. Add accounts via **Add account** — choose a type (Assets, Liabilities, etc.) and name
 4. Record transactions via **New Transaction** — enter date, payee, narration, and at least two postings
-5. View reports in the main view — journal, balance sheet, income statement, trial balance
+5. Open **Dashboard** and select a report from the tabs or the dropdown in narrow panes. In **Journal**, search by payee, narration, or account name.
 
 ## Architecture
 

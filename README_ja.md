@@ -1,6 +1,9 @@
 # Accounting - 複式簿記
 
-![Accounting](docs/accounting.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/accounting-dark.png">
+  <img src="docs/accounting.png" alt="サンプル帳簿のダッシュボードと会計サイドバー">
+</picture>
 
 Beancount互換の複式簿記を行う [KiokuFlow](https://github.com/takeshy/kiokuflow)／[KiokuFlow Desktop](https://github.com/takeshy/kiokuflow-desktop)共通プラグインです。勘定科目の管理、取引の記録、財務レポートの生成をプレーンテキストで行えます。
 
@@ -13,6 +16,7 @@ Beancount互換の複式簿記を行う [KiokuFlow](https://github.com/takeshy/k
 - **勘定科目体系** — 5つの種別による階層的な勘定科目: 資産、負債、収益、費用、純資産
 - **取引入力** — サイドバーのフォームから取引先、摘要、複数仕訳、タグ、リンクを入力
 - **自動残高計算** — 1つの仕訳の金額を空欄にすると自動で補完
+- **ダッシュボード** — 月別の収益と費用、純資産の推移、科目別の費用内訳を表示。パネル幅とライト・ダークテーマに合わせて表示が切り替わります。
 - **財務レポート** — 貸借対照表、損益計算書、試算表
 - **バリデーション** — 貸借不一致、未登録の勘定科目、閉鎖済み勘定科目の使用、残高アサーション
 - **Beancountディレクティブ** — open、close、balance、pad、commodity、option
@@ -31,9 +35,9 @@ Beancount互換の複式簿記を行う [KiokuFlow](https://github.com/takeshy/k
 
 1. KiokuFlow サイドバーで Accounting パネルを開く
 2. **新規帳簿** をクリックしてデフォルト勘定科目付きの帳簿を作成、または既存の `.beancount` ファイルを開く
-3. **勘定科目を開設** で勘定科目を追加 — 種別（資産、負債など）と名前を選択
+3. **科目を開設** で勘定科目を追加 — 種別（資産、負債など）と名前を選択
 4. **新規取引** で取引を記録 — 日付、取引先、摘要、2つ以上の仕訳を入力
-5. メインビューでレポートを表示 — 仕訳帳、貸借対照表、損益計算書、試算表
+5. **ダッシュボード** を開き、上部のタブ（幅が狭い場合は選択メニュー）で帳票を切り替えます。**仕訳帳** では取引先、摘要、勘定科目名で検索できます。
 
 ## アーキテクチャ
 

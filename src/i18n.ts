@@ -81,6 +81,15 @@ const translations: Record<string, Record<string, string>> = {
     "file.parseError": "Unable to save because line {0} could not be read.",
     "file.changed": "The ledger changed or is being saved. Reopen it and retry.",
     "file.new": "New Ledger",
+    "file.start": "Open an existing ledger or create one with a starter set of accounts.",
+    "file.select": "Open a ledger file to view reports.",
+    "report.select": "Select report",
+    "dashboard.month": "{0}",
+    "dashboard.empty": "No transactions in this period.",
+    "tools.accounts": "Add account",
+    "tools.balance": "Add check",
+    "tools.templates": "Templates",
+    "tools.data": "Import & export",
     "file.open": "Open",
     "file.save": "Save",
     "file.export": "Export as Beancount",
@@ -352,7 +361,7 @@ const translations: Record<string, Record<string, string>> = {
 
     // Dashboard
     "dashboard.netWorth": "純資産",
-    "dashboard.incomeExpenses": "収益 vs 費用",
+    "dashboard.incomeExpenses": "月別の収益と費用",
     "dashboard.netWorthTrend": "純資産推移",
     "dashboard.expenseBreakdown": "費用内訳",
 
@@ -375,6 +384,15 @@ const translations: Record<string, Record<string, string>> = {
     "file.parseError": "{0} 行目を読み取れないため、保存できません。",
     "file.changed": "帳簿が変更されたか、保存中です。開き直して再試行してください。",
     "file.new": "新規帳簿",
+    "file.start": "既存の帳簿を開くか、基本の勘定科目が入った帳簿を作成してください。",
+    "file.select": "帳簿ファイルを開くとレポートが表示されます。",
+    "report.select": "レポートを選択",
+    "dashboard.month": "{0}月",
+    "dashboard.empty": "この期間に取引はありません。",
+    "tools.accounts": "科目を開設",
+    "tools.balance": "残高検証を追加",
+    "tools.templates": "テンプレート",
+    "tools.data": "データ入出力",
     "file.open": "開く",
     "file.save": "保存",
     "file.export": "Beancount形式でエクスポート",
@@ -599,10 +617,24 @@ const translations: Record<string, Record<string, string>> = {
   },
 };
 
-let currentLang = "en";
+let currentLang: "en" | "ja" = "en";
+
+const languageListeners = new Set<() => void>();
+
+export function getLanguage() {
+  return currentLang;
+}
+
+export function subscribeLanguage(listener: () => void) {
+  languageListeners.add(listener);
+  return () => { languageListeners.delete(listener); };
+}
 
 export function setLanguage(lang: string): void {
-  currentLang = lang.startsWith("ja") ? "ja" : "en";
+  const next = lang.startsWith("ja") ? "ja" : "en";
+  if (next === currentLang) return;
+  currentLang = next;
+  for (const listener of languageListeners) listener();
 }
 
 export function t(key: string): string {

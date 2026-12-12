@@ -3,7 +3,8 @@
  */
 
 import * as React from "react";
-import { t, tAccount, setLanguage } from "../i18n";
+import { t, tAccount } from "../i18n";
+import { useLanguage } from "./useLanguage";
 import { displayDate, useStore, setState, useSelectedLedger, LedgerDrive, showError, saveLedger as storeSaveLedger } from "../store";
 import { ReportType, LedgerData, AccountBalance, TransactionMetadataEntry } from "../types";
 import { removeTransaction } from "../core/ledger";
@@ -23,9 +24,11 @@ import {
 import { generateConsumptionTaxReport, ConsumptionTaxReport } from "../core/tax";
 import { ledgerFiscalYear, getFiscalYearRange } from "../core/fiscal";
 import { DashboardView } from "./DashboardView";
+import { Icon } from "./Icon";
 import { HoverTooltip } from "./HoverTooltip";
 
 interface PluginAPI {
+  language?: string;
   drive: LedgerDrive;
   storage: {
     get(key: string): Promise<unknown>;
@@ -45,18 +48,18 @@ export function MainView(props: MainViewProps) {
   const store = useStore();
   const { ledger, activeReport, settings, filterDateFrom, filterDateTo, filterAccount, filterQuery } = store;
 
-  React.useEffect(() => {
-    if (props.language) setLanguage(props.language);
-  }, [props.language]);
+  const lang = useLanguage(props.language ?? props.api.language);
 
   useSelectedLedger(props.api.drive, props.fileId, props.fileName, props.fileContent);
 
   if (!ledger) {
     return (
-      <div className="accounting-main">
-        <p style={{ color: "#888", padding: 24 }}>
-          {t("file.new")}
-        </p>
+      <div className="accounting-main" lang={lang}>
+        <div className="accounting-welcome">
+          <Icon name="dashboard" size={32} />
+          <h3>{t("report.dashboard")}</h3>
+          <p>{store.loading ? t("file.loading") : t("file.select")}</p>
+        </div>
       </div>
     );
   }
@@ -76,63 +79,80 @@ export function MainView(props: MainViewProps) {
     { key: "subsidiary_ledger", label: t("report.subsidiaryLedger") },
   ];
 
+  const fy = getFiscalYearRange(fiscalYear, settings.fiscalYearStartMonth);
+  const fiscalPeriod = activeReport === "dashboard" || activeReport === "general_ledger";
+  const asOf = activeReport === "balance_sheet" || activeReport === "trial_balance";
+  const journal = activeReport === "journal";
+  const dateFrom = filterDateFrom || (fiscalPeriod ? fy.start : "1970-01-01");
+  const dateTo = filterDateTo || (fiscalPeriod ? fy.end : today);
+
   return (
-    <div className="accounting-main">
-      <div className="accounting-tabs">
+    <div className="accounting-main" lang={lang}>
+      <nav className="accounting-tabs" aria-label={t("report.select")}>
         {tabs.map((tab) => (
           <button
             key={tab.key}
-            className={`accounting-tab ${activeReport === tab.key ? "accounting-tab-active" : ""}`}
+            className="accounting-tab"
+            aria-current={activeReport === tab.key ? "page" : undefined}
             onClick={() => setState({ activeReport: tab.key })}
           >
             {tab.label}
           </button>
         ))}
+      </nav>
+      <div className="accounting-toolbar">
+        <h3>{tabs.find(tab => tab.key === activeReport)?.label}</h3>
+        <select
+          className="accounting-report-picker"
+          aria-label={t("report.select")}
+          value={activeReport}
+          onChange={e => setState({ activeReport: e.target.value as ReportType })}
+        >
+          {tabs.map(tab => <option key={tab.key} value={tab.key}>{tab.label}</option>)}
+        </select>
+        <div className="accounting-period">
+          <Icon name="calendar" />
+          {!asOf && (
+            <>
+              <DateFilter label={t("filter.from")} value={filterDateFrom} fallback={fiscalPeriod ? fy.start : ""}
+                onChange={filterDateFrom => setState({ filterDateFrom })} />
+              <span>–</span>
+            </>
+          )}
+          <DateFilter label={t("filter.to")} value={filterDateTo} fallback={journal ? "" : dateTo}
+            onChange={filterDateTo => setState({ filterDateTo })} />
+          {(filterDateTo || (!asOf && filterDateFrom)) && (
+            <button className="accounting-icon-btn" title={t("reset")} aria-label={t("reset")}
+              onClick={() => setState(asOf ? { filterDateTo: "" } : { filterDateFrom: "", filterDateTo: "" })}>
+              <Icon name="reset" size={14} />
+            </button>
+          )}
+        </div>
       </div>
-
-      <div className="accounting-filters">
-        <input
-          type="date"
-          value={filterDateFrom}
-          onChange={(e) => setState({ filterDateFrom: e.target.value })}
-          placeholder={t("filter.from")}
-        />
-        <span>~</span>
-        <input
-          type="date"
-          value={filterDateTo}
-          onChange={(e) => setState({ filterDateTo: e.target.value })}
-          placeholder={t("filter.to")}
-        />
-        <input
-          type="text"
-          value={filterQuery}
-          onChange={(e) => setState({ filterQuery: e.target.value })}
-          placeholder={t("search")}
-          className="accounting-search"
-        />
-      </div>
+      {journal && (
+        <div className="accounting-filters">
+          <label className="accounting-search">
+            <Icon name="search" />
+            <input type="search" value={filterQuery} aria-label={t("search")}
+              onChange={(e) => setState({ filterQuery: e.target.value })} placeholder={t("search")} />
+          </label>
+          {filterAccount && (
+            <button className="accounting-btn" onClick={() => setState({ filterAccount: "" })}>
+              {tAccount(filterAccount)} ×
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="accounting-report-content">
-        {activeReport === "dashboard" && (() => {
-          const fy = getFiscalYearRange(
-            fiscalYear,
-            settings.fiscalYearStartMonth
-          );
-          return (
-            <DashboardView
-              ledger={ledger}
-              dateFrom={filterDateFrom || fy.start}
-              dateTo={filterDateTo || fy.end}
-              currency={currency}
-              decimals={settings.decimalPlaces}
-            />
-          );
-        })()}
-        {activeReport === "journal" && <JournalView ledger={ledger} api={props.api} />}
+        {activeReport === "dashboard" && (
+          <DashboardView ledger={ledger} dateFrom={dateFrom} dateTo={dateTo}
+            currency={currency} decimals={settings.decimalPlaces} />
+        )}
+        {activeReport === "journal" && <JournalView ledger={ledger} />}
         {activeReport === "balance_sheet" && (
           <BalanceSheetView
-            report={generateBalanceSheet(ledger, filterDateTo || today, currency)}
+            report={generateBalanceSheet(ledger, dateTo, currency)}
             decimals={settings.decimalPlaces}
           />
         )}
@@ -140,8 +160,8 @@ export function MainView(props: MainViewProps) {
           <IncomeStatementView
             report={generateIncomeStatement(
               ledger,
-              filterDateFrom || "1970-01-01",
-              filterDateTo || today,
+              dateFrom,
+              dateTo,
               currency
             )}
             decimals={settings.decimalPlaces}
@@ -149,7 +169,7 @@ export function MainView(props: MainViewProps) {
         )}
         {activeReport === "trial_balance" && (
           <TrialBalanceView
-            report={generateTrialBalance(ledger, filterDateTo || today, currency)}
+            report={generateTrialBalance(ledger, dateTo, currency)}
             decimals={settings.decimalPlaces}
           />
         )}
@@ -157,34 +177,22 @@ export function MainView(props: MainViewProps) {
           <ConsumptionTaxView
             report={generateConsumptionTaxReport(
               ledger,
-              filterDateFrom || "1970-01-01",
-              filterDateTo || today,
+              dateFrom,
+              dateTo,
               currency
             )}
             decimals={settings.decimalPlaces}
           />
         )}
-        {activeReport === "general_ledger" && (() => {
-          const fy = getFiscalYearRange(
-            fiscalYear,
-            settings.fiscalYearStartMonth
-          );
-          return (
-            <GeneralLedgerView
-              ledger={ledger}
-              dateFrom={filterDateFrom || fy.start}
-              dateTo={filterDateTo || fy.end}
-              currency={currency}
-              decimals={settings.decimalPlaces}
-              initialAccount={filterAccount}
-            />
-          );
-        })()}
+        {activeReport === "general_ledger" && (
+          <GeneralLedgerView ledger={ledger} dateFrom={dateFrom} dateTo={dateTo}
+            currency={currency} decimals={settings.decimalPlaces} initialAccount={filterAccount} />
+        )}
         {activeReport === "subsidiary_ledger" && (
           <SubsidiaryLedgerView
             ledger={ledger}
-            dateFrom={filterDateFrom || "1970-01-01"}
-            dateTo={filterDateTo || today}
+            dateFrom={dateFrom}
+            dateTo={dateTo}
             currency={currency}
             decimals={settings.decimalPlaces}
           />
@@ -194,8 +202,29 @@ export function MainView(props: MainViewProps) {
   );
 }
 
+/** Keep native keyboard/date-picker behavior while showing the configured date format at rest. */
+function DateFilter({ label, value, fallback, onChange }: {
+  label: string;
+  value: string;
+  fallback: string;
+  onChange: (date: string) => void;
+}) {
+  const [editing, setEditing] = React.useState(false);
+  return (
+    <label className="accounting-date">
+      <span>{value || fallback ? displayDate(value || fallback) : label}</span>
+      <input type="date" aria-label={label} value={editing ? value : value || fallback}
+        onChange={event => {
+          setEditing(true);
+          onChange(event.target.value);
+        }}
+        onBlur={() => setEditing(false)} />
+    </label>
+  );
+}
+
 /** Journal (transaction list) view */
-function JournalView({ ledger, api }: { ledger: LedgerData; api: PluginAPI }) {
+function JournalView({ ledger }: { ledger: LedgerData }) {
   const store = useStore();
   const { filterDateFrom, filterDateTo, filterQuery, filterAccount, settings } = store;
 
@@ -220,7 +249,7 @@ function JournalView({ ledger, api }: { ledger: LedgerData; api: PluginAPI }) {
         (t.payee && t.payee.toLowerCase().includes(q)) ||
         getTxnMeta(t.metadata, "note").toLowerCase().includes(q) ||
         getTxnMeta(t.metadata, "document").toLowerCase().includes(q) ||
-        t.postings.some((p) => p.account.toLowerCase().includes(q))
+        t.postings.some((p) => p.account.toLowerCase().includes(q) || tAccount(p.account).toLowerCase().includes(q))
     );
   }
   if (filterAccount) {
@@ -243,7 +272,7 @@ function JournalView({ ledger, api }: { ledger: LedgerData; api: PluginAPI }) {
   return (
     <div className="accounting-journal">
       {txns.length === 0 && (
-        <p style={{ color: "#888", textAlign: "center", padding: 24 }}>
+        <p className="accounting-empty-state">
           {t("txn.empty")}
         </p>
       )}
@@ -255,25 +284,27 @@ function JournalView({ ledger, api }: { ledger: LedgerData; api: PluginAPI }) {
           <div className="accounting-txn-header">
             <span className="accounting-txn-date">{displayDate(txn.date)}</span>
             <span className={`accounting-txn-flag ${txn.flag === "!" ? "accounting-flag-pending" : ""}`}>
-              {txn.flag}
+              {txn.flag === "!" ? t("txn.flag.incomplete") : (
+                <span role="img" aria-label={t("txn.flag.complete")}><Icon name="check" /></span>
+              )}
             </span>
             {txn.payee && <span className="accounting-txn-payee">{txn.payee}</span>}
             <span className="accounting-txn-narration">{txn.narration}</span>
             <button
-              className="accounting-btn accounting-btn-sm"
+              className="accounting-icon-btn" aria-label={t("edit")}
               disabled={txn.generatedPad}
               onClick={() => setState({ editingTxnId: txn.id })}
               title={t("edit")}
             >
-              ✎
+              <Icon name="edit" />
             </button>
             <button
-              className="accounting-btn accounting-btn-sm accounting-btn-danger"
+              className="accounting-icon-btn accounting-btn-danger" aria-label={t("delete")}
               disabled={txn.generatedPad}
               onClick={() => handleDelete(txn.id)}
               title={t("delete")}
             >
-              ×
+              <Icon name="delete" />
             </button>
           </div>
           <div className="accounting-txn-postings">
@@ -318,7 +349,6 @@ function JournalView({ ledger, api }: { ledger: LedgerData; api: PluginAPI }) {
 function BalanceSheetView({ report, decimals }: { report: BalanceSheetReport; decimals: number }) {
   return (
     <div className="accounting-report">
-      <h3>{t("report.balanceSheet")} ({displayDate(report.date)})</h3>
       <div className="accounting-report-section">
         <h4>{t("account.assets")}</h4>
         <AccountBalanceList balances={report.assets} currencyCode={report.currency} decimals={decimals} />
@@ -353,7 +383,6 @@ function BalanceSheetView({ report, decimals }: { report: BalanceSheetReport; de
 function IncomeStatementView({ report, decimals }: { report: IncomeStatementReport; decimals: number }) {
   return (
     <div className="accounting-report">
-      <h3>{t("report.incomeStatement")} ({displayDate(report.dateFrom)} ~ {displayDate(report.dateTo)})</h3>
       <div className="accounting-report-section">
         <h4>{t("account.income")}</h4>
         <AccountBalanceList balances={report.income} currencyCode={report.currency} decimals={decimals} negate />
@@ -386,40 +415,41 @@ function IncomeStatementView({ report, decimals }: { report: IncomeStatementRepo
 function TrialBalanceView({ report, decimals }: { report: TrialBalanceReport; decimals: number }) {
   return (
     <div className="accounting-report">
-      <h3>{t("report.trialBalance")} ({displayDate(report.date)})</h3>
-      <table className="accounting-table">
-        <thead>
-          <tr>
-            <th>{t("account")}</th>
-            <th style={{ textAlign: "right" }}>{t("table.debit")}</th>
-            <th style={{ textAlign: "right" }}>{t("table.credit")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {report.entries.map((entry) => (
-            <tr key={entry.account}>
-              <td>{tAccount(entry.account)}</td>
+      <div className="accounting-table-wrap">
+        <table className="accounting-table">
+          <thead>
+            <tr>
+              <th>{t("account")}</th>
+              <th style={{ textAlign: "right" }}>{t("table.debit")}</th>
+              <th style={{ textAlign: "right" }}>{t("table.credit")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.entries.map((entry) => (
+              <tr key={entry.account}>
+                <td>{tAccount(entry.account)}</td>
+                <td style={{ textAlign: "right" }}>
+                  {entry.debit > 0 ? formatNum(entry.debit, decimals) : ""}
+                </td>
+                <td style={{ textAlign: "right" }}>
+                  {entry.credit > 0 ? formatNum(entry.credit, decimals) : ""}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="accounting-table-total">
+              <td><strong>{t("report.total")}</strong></td>
               <td style={{ textAlign: "right" }}>
-                {entry.debit > 0 ? formatNum(entry.debit, decimals) : ""}
+                <strong>{formatNum(report.totalDebit, decimals)}</strong>
               </td>
               <td style={{ textAlign: "right" }}>
-                {entry.credit > 0 ? formatNum(entry.credit, decimals) : ""}
+                <strong>{formatNum(report.totalCredit, decimals)}</strong>
               </td>
             </tr>
-          ))}
-        </tbody>
-        <tfoot>
-          <tr className="accounting-table-total">
-            <td><strong>{t("report.total")}</strong></td>
-            <td style={{ textAlign: "right" }}>
-              <strong>{formatNum(report.totalDebit, decimals)}</strong>
-            </td>
-            <td style={{ textAlign: "right" }}>
-              <strong>{formatNum(report.totalCredit, decimals)}</strong>
-            </td>
-          </tr>
-        </tfoot>
-      </table>
+          </tfoot>
+        </table>
+      </div>
     </div>
   );
 }
@@ -504,7 +534,6 @@ function ConsumptionTaxView({ report, decimals }: { report: ConsumptionTaxReport
 
   return (
     <div className="accounting-report">
-      <h3>{t("report.consumptionTax")} ({displayDate(report.dateFrom)} ~ {displayDate(report.dateTo)})</h3>
       <TaxSection title={t("tax.sales")} data={report.sales} />
       <TaxSection title={t("tax.purchases")} data={report.purchases} />
       <div className="accounting-report-grand-total">
@@ -550,7 +579,6 @@ function GeneralLedgerView({
 
   return (
     <div className="accounting-report">
-      <h3>{t("report.generalLedger")} ({displayDate(dateFrom)} ~ {displayDate(dateTo)})</h3>
 
       <div className="accounting-ledger-selector">
         <select
@@ -599,7 +627,7 @@ function GeneralLedgerView({
               )}
               {report.entries.length === 0 && (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: "center", color: "#888" }}>
+                  <td colSpan={6} style={{ textAlign: "center", color: "var(--ac-muted)" }}>
                     {t("ledger.noEntries")}
                   </td>
                 </tr>
@@ -688,7 +716,6 @@ function SubsidiaryLedgerView({
 
   return (
     <div className="accounting-report">
-      <h3>{t("report.subsidiaryLedger")} ({displayDate(dateFrom)} ~ {displayDate(dateTo)})</h3>
 
       <div className="accounting-ledger-selector">
         <select
@@ -706,7 +733,7 @@ function SubsidiaryLedgerView({
       </div>
 
       {payees.length === 0 && (
-        <p style={{ color: "#888", textAlign: "center", padding: 24 }}>
+        <p className="accounting-empty-state">
           {t("ledger.noPayees")}
         </p>
       )}
@@ -727,7 +754,7 @@ function SubsidiaryLedgerView({
             <tbody>
               {report.entries.length === 0 && (
                 <tr>
-                  <td colSpan={5} style={{ textAlign: "center", color: "#888" }}>
+                  <td colSpan={5} style={{ textAlign: "center", color: "var(--ac-muted)" }}>
                     {t("ledger.noEntries")}
                   </td>
                 </tr>
