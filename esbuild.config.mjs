@@ -15,7 +15,7 @@ const common = {
   treeShaking: true,
   jsxFactory: "React.createElement",
   jsxFragment: "React.Fragment",
-  loader: { ".ts": "ts", ".tsx": "tsx" },
+  loader: { ".ts": "ts", ".tsx": "tsx", ".png": "dataurl" },
 };
 
 if (!prod) {

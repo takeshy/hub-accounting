@@ -24,6 +24,9 @@ export interface StoreState {
   filterAccount: string;
   filterQuery: string;
   editingTxnId: string | null;
+  copyTxnId: string | null;
+  pendingOnly: boolean;
+  receiptPath?: string;
   templates: JournalTemplate[];
 }
 
@@ -43,6 +46,8 @@ const initialState: StoreState = {
   filterAccount: "",
   filterQuery: "",
   editingTxnId: null,
+  copyTxnId: null,
+  pendingOnly: false,
   templates: [],
 };
 
@@ -71,9 +76,16 @@ export interface LedgerDrive {
 }
 
 export interface LedgerFiles extends LedgerDrive {
-  createFile(name: string, content: string): Promise<{ id: string; name: string }>;
-  listFiles(folder?: string): Promise<Array<{ id: string; name: string }>>;
-  searchFiles?(query: string): Promise<Array<{ id: string; name: string }>>;
+  createFile(name: string, content: string | ArrayBuffer): Promise<{ id: string; name: string }>;
+  listFiles(folder?: string): Promise<Array<{ id: string; name: string; mimeType?: string }>>;
+  rebuildTree?(): Promise<void>;
+  searchFiles?(query: string): Promise<Array<{ id: string; name: string; mimeType?: string }>>;
+}
+
+export async function findFile(drive: LedgerFiles, path: string) {
+  const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : undefined;
+  const files = drive.searchFiles ? await drive.searchFiles(path) : await drive.listFiles(folder);
+  return files.find(file => file.name === path);
 }
 
 const creatingPaths = new Set<string>();
@@ -82,9 +94,7 @@ export async function createLedgerFile(drive: LedgerFiles, path: string, text: s
   if (creatingPaths.has(path)) throw new Error(tFormat("file.exists", path));
   creatingPaths.add(path);
   try {
-    const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : undefined;
-    const files = drive.searchFiles ? await drive.searchFiles(path) : await drive.listFiles(folder);
-    if (files.some((file) => file.name === path)) throw new Error(tFormat("file.exists", path));
+    if (await findFile(drive, path)) throw new Error(tFormat("file.exists", path));
     return await drive.createFile(path, text);
   } finally {
     creatingPaths.delete(path);
@@ -99,7 +109,7 @@ export function closeLedger(): void {
   ++selection;
   activeDrive = null;
   sourceText = "";
-  setState({ ledger: null, fileId: null, fileName: "", loading: false, editingTxnId: null });
+  setState({ ledger: null, fileId: null, fileName: "", loading: false, editingTxnId: null, copyTxnId: null, pendingOnly: false, receiptPath: undefined });
 }
 
 export async function openLedger(drive: LedgerDrive, id: string, name: string, content?: string): Promise<void> {
@@ -109,7 +119,7 @@ export async function openLedger(drive: LedgerDrive, id: string, name: string, c
   const previous = changed ? null : state.ledger;
   setState({
     fileId: id, fileName: name, loading: true, ledger: previous, editingTxnId: null,
-    ...(changed ? { filterDateFrom: "", filterDateTo: "", filterAccount: "", filterQuery: "" } : {}) });
+    ...(changed ? { copyTxnId: null, pendingOnly: false, filterDateFrom: "", filterDateTo: "", filterAccount: "", filterQuery: "" } : {}) });
   try {
     const text = content ?? await drive.readFile(id);
     if (request !== selection) return;

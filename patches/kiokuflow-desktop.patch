@@ -1,6 +1,6 @@
 --- a/main.js
 +++ b/main.js
-@@ -5186,7 +5186,7 @@
+@@ -6761,7 +6761,7 @@
    return { beancount: "text/plain", bean: "text/plain", ledger: "text/plain", csv: "text/csv" }[extension ?? ""] ?? "text/plain";
  }
  function adaptPluginAPI(input) {
@@ -9,7 +9,7 @@
    const api = input;
    const files = api.workspaceFiles;
    if (!files) throw new Error("Accounting requires KiokuFlow Desktop 0.8.1 or newer.");
-@@ -5215,7 +5215,7 @@
+@@ -6790,7 +6790,7 @@
      }
    });
  }

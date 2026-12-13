@@ -1,8 +1,8 @@
 # Accounting - Double-Entry Bookkeeping
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/accounting-dark.png">
-  <img src="docs/accounting.png" alt="Dashboard and sidebar with a sample ledger">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/accounting-en-dark.png">
+  <img src="docs/accounting-en.png" alt="Dashboard and sidebar with a sample ledger">
 </picture>
 
 A shared [KiokuFlow](https://github.com/takeshy/kiokuflow) and [KiokuFlow Desktop](https://github.com/takeshy/kiokuflow-desktop) plugin for Beancount-compatible double-entry bookkeeping. Manage accounts, record transactions, and generate financial reports — all in plain text.
@@ -39,6 +39,26 @@ The same GitHub Release is used by both hosts. KiokuFlow loads `main.js` directl
 4. Record transactions via **New Transaction** — enter date, payee, narration, and at least two postings
 5. Open **Dashboard** and select a report from the tabs or the dropdown in narrow panes. In **Journal**, search by payee, narration, or account name.
 
+## Illustrated guide
+
+Click **Guide** in Accounting or the plugin settings. The [offline guide](docs/guide-en.png) covers 15 topics in English and Japanese. Click any screenshot to enlarge it.
+
+- **[Transactions](src/guide/en/entry.png)** — Check the ledger path, then enter a transaction or duplicate a recent one. A copy omits the attachment. Use **Fill difference** for an empty amount. Check possible duplicates before saving.
+- **[Monthly drafts](src/guide/en/monthly.png)** — Select **Suggest monthly from next month** on the original entry. Choose a month and review the draft before saving. Short months use the last available day. Stop suggestions by clearing the original checkbox. You can still change past dates. Set up recurring entries again after year-end close.
+- **[Journal](src/guide/en/journal.png)** — Search for `#office` or `^order-12`, click a tag or link, or use **Incomplete** to find entries to mark complete. Reports include incomplete transactions.
+- **[Bank CSV](src/guide/en/csv.png)** — Check duplicate warnings and suggested accounts in the preview. A suggestion requires a unique match in completed entries or a saved rule. Blank descriptions are skipped and refunds are distinct from purchases. Select **Remember for this description** before importing to save the account for that ledger path, bank account, currency and direction.
+- **[Monthly comparison](src/guide/en/comparison.png)** — Compare income, expenses and net income against the previous month or the same month last year. A zero baseline shows a dash. For annual ledgers, Accounting can read a neighboring year’s file from the same folder. Use period shortcuts in reports and click account amounts to open the general ledger.
+
+### Receipts and AI
+
+Attach a receipt in the transaction form to save a copy under `receipts/YYYY/MM` beside the ledger. To link an existing image or PDF, open it and choose **Create a transaction from this receipt** in Accounting. Click the attachment in Journal to open it. Deleting an entry keeps the file.
+
+**AI Input** sends the description and account context through the host’s AI service. The web version also sends selected attachments and offers camera capture on supported devices. Desktop supports text prompts and configured models. Check the draft and attachment before saving. The last selected model and remembered CSV rules are stored in plugin settings.
+
+### Dashboard widget
+
+Add **Accounting report** to a KiokuFlow dashboard. Enter a ledger path such as `accounting/2026.beancount`, choose the income statement, balance sheet, trial balance or dashboard, and set the month. A blank month follows the current month. The [widget](src/guide/en/widget.png) follows saves to the active ledger. For another ledger, click **Refresh** to read the file again.
+
 ## Architecture
 
 ```
@@ -62,7 +82,9 @@ src/
 
 | Setting | Default | Description |
 |---|---|---|
-| Default Currency | JPY | Currency used for new postings |
+| Default Currency | JPY | Choose a currency or select Other… for a custom code |
+| Directory | `accounting` | Clear to save at the workspace root |
+| Fiscal Year Start Month | January | First month of the fiscal year |
 | Date Format | yyyy-MM-dd | Display format for dates |
 | Decimal Places | 0 | Number of decimal places for amounts |
 

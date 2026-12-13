@@ -5,15 +5,26 @@
  * and generates financial reports (balance sheet, income statement, trial balance).
  */
 
+import { reportWidget } from "./ui/ReportWidget";
+import { receiptMime } from "./receipts";
+import { setLanguage, t } from "./i18n";
 import { LedgerPanel } from "./ui/LedgerPanel";
 import { SettingsPanel } from "./ui/SettingsPanel";
 import { MainView } from "./ui/MainView";
 import { JournalTemplate, AccountingSettings, DEFAULT_SETTINGS } from "./types";
 import { getDefaultTemplates } from "./core/templates";
-import { closeLedger, setState } from "./store";
+import { closeLedger, setState, type LedgerFiles } from "./store";
 import { adaptPluginAPI, accountingMainViewLocation } from "./host";
 
+type FileTarget = { scope: string; isDirectory: boolean; path: string };
 interface PluginAPI {
+  registerWidget?(definition: ReturnType<typeof reportWidget>): void;
+  language?: string;
+  fileTree?: {
+    registerContextMenuItem(action: {
+      id: string; label: string; when: (target: FileTarget) => boolean; onClick: (target: FileTarget) => void;
+    }): () => void;
+  };
   registerView(view: {
     id: string;
     name: string;
@@ -29,17 +40,21 @@ interface PluginAPI {
     get(key: string): Promise<unknown>;
     set(key: string, value: unknown): Promise<void>;
   };
-  drive: {
-    createFile(name: string, content: string): Promise<{ id: string; name: string }>;
-    updateFile(id: string, content: string): Promise<void>;
-    readFile(id: string): Promise<string>;
-    listFiles(folder?: string): Promise<Array<{ id: string; name: string }>>;
-  };
+  drive: LedgerFiles;
 }
 
 class AccountingPlugin {
+  private removeAction?: () => void;
+
   onload(hostAPI: PluginAPI): void {
     const api = adaptPluginAPI(hostAPI);
+    if (api.language) setLanguage(api.language);
+    api.registerWidget?.(reportWidget(api.drive));
+    this.removeAction = api.fileTree?.registerContextMenuItem({
+      id: "accounting-receipt", label: t("receipt.menu"),
+      when: file => file.scope === "workspace" && !file.isDirectory && !!receiptMime(file.path),
+      onClick: file => setState({ receiptPath: file.path }),
+    });
     void api.storage.get("accountingSettings").then((saved) => {
       setState({ settings: { ...DEFAULT_SETTINGS, ...(saved as Partial<AccountingSettings>) }, settingsReady: true });
     }).catch((error) => {
@@ -82,6 +97,7 @@ class AccountingPlugin {
   }
 
   onunload(): void {
+    this.removeAction?.();
     closeLedger();
   }
 }

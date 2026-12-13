@@ -190,7 +190,7 @@ export interface AccountBalance {
 }
 
 /** Report types */
-export type ReportType = "dashboard" | "journal" | "balance_sheet" | "income_statement" | "trial_balance" | "consumption_tax" | "general_ledger" | "subsidiary_ledger";
+export type ReportType = "comparison" | "dashboard" | "journal" | "balance_sheet" | "income_statement" | "trial_balance" | "consumption_tax" | "general_ledger" | "subsidiary_ledger";
 
 /** Plugin settings */
 export interface AccountingSettings {

@@ -1,5 +1,7 @@
+import { parse } from "./parser";
 import { describe, it, expect } from "vitest";
 import {
+  comparisonAmounts, comparisonChange,
   generateDashboardData,
   generateBalanceSheet,
   generateIncomeStatement,
@@ -290,4 +292,21 @@ it("preserves debit and credit turnover for multiple postings to the same accoun
   });
   const report = generateGeneralLedger(ledger, "Assets:Cash", "2024-01-01", "2024-12-31", "JPY");
   expect([report.totalDebit, report.totalCredit, report.closingBalance]).toEqual([100, 20, 80]);
+});
+
+it("uses an exact zero baseline for monthly percentages across expense accounts", () => {
+  const ledger = parse(`2026-01-01 * "Break even"
+  Income:Sales  -0.30 USD
+  Expenses:Books  0.10 USD
+  Expenses:Food  0.20 USD
+2026-02-01 * "Profit"
+  Income:Sales  -1 USD
+  Assets:Cash
+`);
+  const previous = comparisonAmounts(ledger, { start: "2026-01-01", end: "2026-01-31" }, "USD");
+  const current = comparisonAmounts(ledger, { start: "2026-02-01", end: "2026-02-28" }, "USD");
+  expect(comparisonChange(current.net, previous.net)).toEqual({ difference: 1, percent: null });
+  expect(comparisonChange(previous.values.get("Expenses:Food")!, previous.values.get("Expenses:Books")!))
+    .toEqual({ difference: 0.1, percent: 100 });
+  expect(comparisonChange(current.net, current.net.times(-1))).toEqual({ difference: 2, percent: 200 });
 });

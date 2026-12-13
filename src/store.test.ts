@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { addTransaction, removeTransaction } from "./core/ledger";
+import { addTransaction, removeTransaction, updateTransaction } from "./core/ledger";
 import { createLedgerFile, getState, openLedger, saveLedger } from "./store";
 
 // Persistence is shared by both React views and has no dependency on a mounted sidebar.
@@ -80,4 +80,19 @@ it("prevents overwriting an existing or concurrently created fiscal year", async
   ]);
   expect(writes.map((w) => w.status)).toEqual(["fulfilled", "rejected"]);
   expect(drive.createFile).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the transaction being edited when another entry is marked complete", async () => {
+  const drive = memoryDrive();
+  drive.files.set("A", drive.files.get("A")! + '2025-01-02 ! "B"\n  Expenses:Books  10 JPY\n  Assets:Cash\n');
+  await openLedger(drive, "A", "books/2025.bean");
+  const ledger = getState().ledger!;
+  const [edit, pending] = ledger.transactions;
+  await saveLedger(ledger, updateTransaction(ledger, pending.id, { flag: "*" }));
+  await openLedger(drive, "A", "books/2025.bean");
+  const after = getState().ledger!;
+  expect(after.transactions[0].id).toBe(edit.id);
+  await saveLedger(after, updateTransaction(after, edit.id, { narration: "Updated" }));
+  expect(drive.files.get("A")).toContain('* "Updated"');
+  expect(drive.files.get("A")).toContain('* "B"');
 });

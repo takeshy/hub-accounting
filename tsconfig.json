@@ -8,6 +8,7 @@
     "moduleResolution": "node",
     "isolatedModules": true,
     "strictNullChecks": true,
+    "allowSyntheticDefaultImports": true,
     "lib": ["DOM", "ES2020"],
     "jsx": "react"
   },

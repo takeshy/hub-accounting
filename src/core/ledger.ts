@@ -2,6 +2,8 @@
  * Ledger engine: balance calculation, validation, transaction operations.
  */
 
+import Big from "big.js";
+import { amountFields, decimalAmount } from "./amount";
 import {
   LedgerData,
   Transaction,
@@ -56,31 +58,31 @@ export function autoBalance(txn: Transaction): Transaction {
   const nullIdx = txn.postings.findIndex((p) => p.amount === null);
   if (nullIdx === -1) return txn;
 
-  // Calculate the missing amount per currency
-  const sums = new Map<string, number>();
-  let currency = "";
-  for (let i = 0; i < txn.postings.length; i++) {
-    if (i === nullIdx) continue;
-    const p = txn.postings[i];
-    if (p.amount !== null) {
-      const cur = p.currency || "???";
-      sums.set(cur, (sums.get(cur) || 0) + p.amount);
-      currency = cur;
+  const other = txn.postings.filter(p => p.amount !== null);
+  if (other.length !== txn.postings.length - 1 || new Set(other.map(p => p.currency)).size !== 1) return txn;
+  const sum = other.reduce((value, p) => value.minus(decimalAmount(p)), new Big(0));
+  const postings = [...txn.postings];
+  postings[nullIdx] = { ...postings[nullIdx], ...amountFields(sum), currency: other[0].currency };
+  return { ...txn, postings };
+}
+
+export function activeOn(account: Account, date: string): boolean {
+  return account.openDate <= date && (!account.closeDate || date <= account.closeDate);
+}
+
+export function exactBalances(ledger: LedgerData, upToDate?: string) {
+  const balances = new Map<string, Map<string, Big>>();
+  for (const txn of ledger.transactions) {
+    if (upToDate && txn.date > upToDate) continue;
+    for (const p of autoBalance(txn).postings) {
+      if (p.amount === null) continue;
+      const units = balances.get(p.account) ?? new Map<string, Big>();
+      const unit = p.currency || "???";
+      units.set(unit, decimalAmount(p).plus(units.get(unit) ?? 0));
+      balances.set(p.account, units);
     }
   }
-
-  // Only works for single-currency transactions
-  if (sums.size !== 1) return txn;
-
-  const sum = sums.get(currency) || 0;
-  const newPostings = [...txn.postings];
-  newPostings[nullIdx] = {
-    ...newPostings[nullIdx],
-    amount: -sum,
-    currency,
-  };
-
-  return { ...txn, postings: newPostings };
+  return balances;
 }
 
 /** Calculate balances for all accounts up to a given date (inclusive) */
@@ -424,8 +426,7 @@ function japanSoleProprietorAccounts(today: string, cur: string): Account[] {
 }
 
 /** Create an empty ledger */
-export function createEmptyLedger(defaultCurrency: string, template: LedgerTemplate = "default"): LedgerData {
-  const today = localDate();
+export function createEmptyLedger(defaultCurrency: string, template: LedgerTemplate = "default", today = localDate()): LedgerData {
 
   const defaultAccounts: Account[] = template === "japan_sole_proprietor"
     ? japanSoleProprietorAccounts(today, defaultCurrency)

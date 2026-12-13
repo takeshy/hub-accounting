@@ -4,7 +4,8 @@
 
 import { Transaction, Posting, LedgerData } from "../types";
 import { uid } from "../format";
-import { refreshErrors } from "./ledger";
+import { amountFields, decimalAmount } from "./amount";
+import { activeOn, autoBalance, refreshErrors } from "./ledger";
 
 /** Bank CSV format preset */
 export interface BankFormatPreset {
@@ -148,20 +149,19 @@ export function parseCSVLine(line: string, delimiter: string): string[] {
 /** Clean amount string: remove yen sign, commas, full-width chars */
 export function cleanAmount(raw: string): number {
   if (!raw || !raw.trim()) return 0;
-  const cleaned = raw
-    .replace(/[￥¥]/g, "")
-    .replace(/,/g, "")
-    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
-    .replace(/[^\d.\-]/g, "")
-    .trim();
-  return Number(cleaned) || 0;
+  const normalized = raw.normalize("NFKC").trim().replace(/−/g, "-");
+  const match = normalized.match(/^(?:([+-]?)¥|¥?([+-]?))\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)\s*円?$/);
+  if (!match) throw new Error("Invalid amount");
+  const value = amountFields((match[1] || match[2] || "") + match[3]);
+  if (value.exactAmount !== undefined) throw new Error("Amount exceeds supported precision");
+  return value.amount;
 }
 
 /** Parse date string to ISO yyyy-MM-dd */
 export function parseDate(raw: string, format: string): string {
   const s = raw.trim();
   if (format === "yyyy/MM/dd") {
-    const m = s.match(/(\d{4})[/\-](\d{1,2})[/\-](\d{1,2})/);
+    const m = s.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
     if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
   } else if (format === "yyyy-MM-dd") {
     const m = s.match(/(\d{4})-(\d{2})-(\d{2})/);
@@ -204,8 +204,8 @@ export function parseCSV(text: string, preset: BankFormatPreset): ParsedRow[] {
   const rows: ParsedRow[] = [];
   const { dateFormat, delimiter, headerRows } = preset;
   const columns = { ...preset.columns };
+  const header = parseCSVLine(lines[0] ?? "", delimiter).map((field) => field.trim());
   if (preset.id === "yucho") {
-    const header = parseCSVLine(lines[0] ?? "", delimiter).map((field) => field.trim());
     const withdrawal = header.indexOf("出金額");
     const deposit = header.indexOf("入金額");
     if (withdrawal >= 0 && deposit >= 0) Object.assign(columns, { withdrawal, deposit });
@@ -213,10 +213,20 @@ export function parseCSV(text: string, preset: BankFormatPreset): ParsedRow[] {
 
   for (let i = headerRows; i < lines.length; i++) {
     const fields = parseCSVLine(lines[i], delimiter);
+    if (fields.length <= Math.max(columns.withdrawal, columns.deposit) ||
+        (header.length > 1 && fields.length !== header.length)) {
+      throw new Error(`Unexpected column count in CSV row ${i + 1}`);
+    }
     const date = parseDate(fields[columns.date] || "", dateFormat);
     const description = (fields[columns.description] || "").trim();
-    const withdrawal = cleanAmount(fields[columns.withdrawal] || "");
-    const deposit = columns.deposit >= 0 ? cleanAmount(fields[columns.deposit] || "") : 0;
+    let withdrawal: number;
+    let deposit: number;
+    try {
+      withdrawal = cleanAmount(fields[columns.withdrawal] ?? "");
+      deposit = columns.deposit >= 0 ? cleanAmount(fields[columns.deposit] ?? "") : 0;
+    } catch {
+      throw new Error(`Invalid amount in CSV row ${i + 1}`);
+    }
 
     if (!withdrawal && !deposit) continue;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
@@ -227,7 +237,7 @@ export function parseCSV(text: string, preset: BankFormatPreset): ParsedRow[] {
     rows.push({
       rowIndex: i + 1,
       date,
-      description: description || "-",
+      description,
       withdrawal,
       deposit,
       counterpartAccount: withdrawal !== 0 ? "Expenses:Miscellaneous" : "Income:OtherIncome",
@@ -257,11 +267,33 @@ export function rowToTransaction(
   return {
     date: row.date,
     flag: "*",
-    narration: row.description,
+    narration: row.description || "-",
     postings,
     tags: ["csv-import"],
     links: [],
   };
+}
+
+// Match the bank side, which stays the same when the user categorizes a row.
+// Consume one match at a time so two legitimate identical charges remain distinct.
+export function findBankDuplicates(ledger: LedgerData, rows: ParsedRow[], bank: string, currency: string) {
+  const counts = new Map<string, number>();
+  const key = (date: string, description: string, amount: string) =>
+    JSON.stringify([date, description.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase(), amount]);
+  for (const txn of ledger.transactions) {
+    for (const p of autoBalance(txn).postings) {
+      if (p.account !== bank || p.currency !== currency || p.amount === null) continue;
+      const id = key(txn.date, txn.narration, decimalAmount(p).toString());
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+  }
+  return rows.map(row => {
+    const id = key(row.date, row.description || "-", String(row.deposit - row.withdrawal));
+    const available = counts.get(id) ?? 0;
+    if (!available) return false;
+    counts.set(id, available - 1);
+    return true;
+  });
 }
 
 /** Import enabled rows as transactions into a ledger */
@@ -275,7 +307,14 @@ export function importRows(
   const newTransactions = [...ledger.transactions];
   const newDirectives = [...ledger.directives];
 
+  const accounts = new Map(ledger.accounts.map(a => [a.name, a]));
   for (const row of enabledRows) {
+    for (const name of [bankAccount, row.counterpartAccount]) {
+      const account = accounts.get(name);
+      if (!account || !activeOn(account, row.date)) {
+        throw new Error(`CSV row ${row.rowIndex}: ${name} is not open on ${row.date}`);
+      }
+    }
     const txn = rowToTransaction(row, bankAccount, currency);
     const fullTxn: Transaction = { ...txn, id: uid() };
     newTransactions.push(fullTxn);

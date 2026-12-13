@@ -1,3 +1,5 @@
+import { parse } from "./parser";
+import { format } from "./formatter";
 import { describe, it, expect } from "vitest";
 import {
   parseCSVLine,
@@ -7,6 +9,7 @@ import {
   rowToTransaction,
   importRows,
   detectFormat,
+  findBankDuplicates,
   BANK_PRESETS,
 } from "./csv-import";
 import { createEmptyLedger, isBalanced } from "./ledger";
@@ -167,7 +170,7 @@ describe("rowToTransaction", () => {
 
 describe("importRows", () => {
   it("imports enabled rows into ledger", () => {
-    const ledger = createEmptyLedger("JPY", "japan_sole_proprietor");
+    const ledger = createEmptyLedger("JPY", "japan_sole_proprietor", "2024-01-01");
     const rows = [
       { rowIndex: 1, date: "2024-01-15", description: "A", withdrawal: 100, deposit: 0, counterpartAccount: "Expenses:Supplies", enabled: true },
       { rowIndex: 2, date: "2024-01-16", description: "B", withdrawal: 200, deposit: 0, counterpartAccount: "Expenses:Rent", enabled: true },
@@ -178,7 +181,7 @@ describe("importRows", () => {
   });
 
   it("skips disabled rows", () => {
-    const ledger = createEmptyLedger("JPY", "japan_sole_proprietor");
+    const ledger = createEmptyLedger("JPY", "japan_sole_proprietor", "2024-01-01");
     const rows = [
       { rowIndex: 1, date: "2024-01-15", description: "skip", withdrawal: 100, deposit: 0, counterpartAccount: "Expenses:Supplies", enabled: false },
     ];
@@ -187,7 +190,7 @@ describe("importRows", () => {
   });
 
   it("sorts transactions by date", () => {
-    const ledger = createEmptyLedger("JPY", "japan_sole_proprietor");
+    const ledger = createEmptyLedger("JPY", "japan_sole_proprietor", "2024-01-01");
     const rows = [
       { rowIndex: 1, date: "2024-02-01", description: "Feb", withdrawal: 100, deposit: 0, counterpartAccount: "Expenses:Supplies", enabled: true },
       { rowIndex: 2, date: "2024-01-01", description: "Jan", withdrawal: 200, deposit: 0, counterpartAccount: "Expenses:Supplies", enabled: true },
@@ -218,4 +221,35 @@ it("preserves line breaks and escaped quotes inside one bank record", () => {
   const [row] = parseCSV('date,description,out,in\n2025/01/02,"shop ""A""\nitem",100,', BANK_PRESETS[0]);
   expect(row.description).toBe('shop "A"\nitem');
   expect(row.withdrawal).toBe(100);
+});
+
+it("keeps refund signs and rejects malformed or lossy bank amounts with a row number", () => {
+  expect(cleanAmount("−100")).toBe(-100);
+  expect(cleanAmount("￥－１，０００")).toBe(-1000);
+  for (const bad of ["1O0", "1.2.3", "1,00", "100-", "0.123456789012345678", "1e2"]) {
+    expect(() => parseCSV('date,name,out,in\n2024/01/01,A,"' + bad + '",', BANK_PRESETS[0])).toThrow(/row 2/);
+  }
+});
+
+it("matches previously imported bank entries regardless of the chosen counterpart, once per occurrence", () => {
+  const ledger = createEmptyLedger("JPY", "japan_sole_proprietor", "2024-01-01");
+  const rows = parseCSV("date,name,out,in\n2024/01/01,Train,100,\n2024/01/01,Train,100,", BANK_PRESETS[0]);
+  const bank = "Assets:OrdinaryDeposit";
+  const saved = importRows(ledger, [{ ...rows[0], counterpartAccount: "Expenses:Travel" }], bank, "JPY");
+  const reopened = parse(format(saved));
+  expect(findBankDuplicates(reopened, rows, bank, "JPY")).toEqual([true, false]);
+  expect(findBankDuplicates(reopened, rows, "Assets:Cash", "JPY")).toEqual([false, false]);
+  expect(findBankDuplicates(reopened, rows, bank, "USD")).toEqual([false, false]);
+});
+
+it("refuses truncated and shifted records instead of silently dropping or reducing amounts", () => {
+  for (const record of ["2024/01/01,A", "2024/01/01,A,1,000,"]) {
+    expect(() => parseCSV("date,name,out,in\n" + record, BANK_PRESETS[0])).toThrow(/row 2/);
+  }
+});
+
+it("rejects a statement from before the bank account opened", () => {
+  const ledger = createEmptyLedger("JPY", "japan_sole_proprietor", "2025-01-01");
+  const rows = parseCSV("date,name,out,in\n2024/12/31,A,100,", BANK_PRESETS[0]);
+  expect(() => importRows(ledger, rows, "Assets:Cash", "JPY")).toThrow(/row 2/);
 });

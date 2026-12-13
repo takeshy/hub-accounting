@@ -1,3 +1,4 @@
+import Big from "big.js";
 /**
  * Report generation: balance sheet, income statement, trial balance.
  */
@@ -6,6 +7,7 @@ import { LedgerData, AccountBalance, AccountType } from "../types";
 import {
   autoBalance,
   calculateBalances,
+  exactBalances,
   getAccountType,
   getBalancesByType,
   sumBalances,
@@ -161,6 +163,29 @@ export function generateBalanceSheet(
     totalLiabilities,
     totalEquity,
     difference: totalAssets - totalLiabilities - totalEquity,
+  };
+}
+
+/** Keep the comparison baseline exact, including cancellations across accounts. */
+export function comparisonAmounts(ledger: LedgerData, range: { start: string; end: string }, currency: string) {
+  const transactions = ledger.transactions.filter(t => t.date >= range.start && t.date <= range.end);
+  const values = new Map<string, Big>();
+  let net = new Big(0);
+  for (const [account, units] of exactBalances({ ...ledger, transactions })) {
+    const type = getAccountType(account);
+    const balance = units.get(currency);
+    if (!balance || (type !== "Income" && type !== "Expenses")) continue;
+    values.set(account, type === "Income" ? balance.times(-1) : balance);
+    net = net.minus(balance);
+  }
+  return { values, net };
+}
+
+export function comparisonChange(value: Big, baseline: Big) {
+  const difference = value.minus(baseline);
+  return {
+    difference: difference.toNumber(),
+    percent: baseline.eq(0) ? null : difference.times(100).div(baseline.abs()).toNumber(),
   };
 }
 
