@@ -78,6 +78,7 @@ export interface LedgerDrive {
 export interface LedgerFiles extends LedgerDrive {
   createFile(name: string, content: string | ArrayBuffer): Promise<{ id: string; name: string }>;
   listFiles(folder?: string): Promise<Array<{ id: string; name: string; mimeType?: string }>>;
+  moveFile?(id: string, from: string, to: string): Promise<{ id: string }>;
   rebuildTree?(): Promise<void>;
   searchFiles?(query: string): Promise<Array<{ id: string; name: string; mimeType?: string }>>;
 }

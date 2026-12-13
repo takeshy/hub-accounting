@@ -1,6 +1,7 @@
 declare const __KIOKUFLOW_DESKTOP__: boolean;
 
 interface DesktopWorkspaceFiles {
+  rename?(oldPath: string, newPath: string): Promise<void>;
   inventory(): Promise<Array<{ path: string; binary: boolean }>>;
   read(path: string): Promise<string>;
   create(path: string, content: string | ArrayBuffer): Promise<void>;
@@ -39,7 +40,15 @@ export function adaptPluginAPI<T>(input: T): T {
         return { id: name, name };
       },
       async updateFile(path: string, content: string | ArrayBuffer) { await files.update(path, content); },
-    async rebuildTree() { /* local Workspace tree updates immediately */ },
+      moveFile: files.rename && (async (id: string, from: string, to: string) => {
+        const inventory = await files.inventory();
+        if (id !== from || !inventory.some(f => f.path === from) || inventory.some(f => f.path === to)) {
+          throw new Error("The workspace file changed.");
+        }
+        await files.rename!(from, to);
+        return { id: to };
+      }),
+      async rebuildTree() { /* local Workspace tree updates immediately */ },
     },
     selectFile(path: string) { selectFile?.(path); },
   });

@@ -661,7 +661,17 @@
   display: block; white-space: normal; text-align: start; overflow-wrap: anywhere;
 }
 .accounting-remember, .accounting-embed > small { display: block; font-size: 12px; color: var(--ac-muted); }
-.accounting-receipt { background: var(--ac-soft); padding: 7px; border-radius: 6px; }
+.accounting-attachment { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 7px; }
+.accounting-attachment > span { font-size: 12px; font-weight: 550; color: var(--ac-muted); }
+.accounting-attachment small { display: block; color: var(--ac-muted); font-size: 11px; }
+.accounting-attachment .accounting-actions { margin: 0; }
+.accounting-attachment .accounting-actions button { flex: 1 0 auto; max-width: 100%; white-space: normal; }
+.accounting-attachment input[hidden] { display: none; }
+.accounting-receipt {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  overflow-wrap: anywhere; background: var(--ac-soft); padding: 7px; border-radius: 6px;
+}
+.accounting-receipt .accounting-link { flex: none; }
 .accounting-main .accounting-link { color: var(--ac-accent); }
 .accounting-main .accounting-negative .accounting-link { color: inherit; }
 .accounting-main .accounting-link:hover { text-decoration: underline; }
@@ -679,7 +689,6 @@
 .accounting-filters input[type=month], .accounting-recurring input, .accounting-filters select {
   padding: 6px; border: 1px solid var(--ac-field); border-radius: 6px; color: var(--ac-text); background: var(--ac-surface);
 }
-.accounting-receipt { overflow-wrap: anywhere; }
 .accounting-form label.accounting-link { cursor: pointer; }
 
 .accounting-guide {
@@ -710,3 +719,16 @@
 .accounting-dialog label.accounting-form { display: grid; gap: 6px; }
 .accounting-dialog label.accounting-form { margin-bottom: 8px; }
 .accounting-guide:not([open]) { display: none; }
+
+.accounting-file-picker {
+  margin: auto; padding: 0; width: min(92vw, 540px); max-height: 86vh;
+  border: 1px solid var(--ac-border); border-radius: 14px; background: var(--ac-surface); color: var(--ac-text);
+}
+.accounting-file-picker::backdrop { background: #07142b80; }
+.accounting-file-picker input { width: 100%; }
+.accounting-file-list { margin-top: 10px; max-height: 52vh; overflow-y: auto; }
+.accounting-file-list button {
+  display: block; width: 100%; padding: 10px; border-radius: 6px; text-align: left;
+  overflow-wrap: anywhere; white-space: normal;
+}
+.accounting-file-list button:hover, .accounting-file-list button:focus-visible { background: var(--ac-soft); }

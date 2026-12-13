@@ -26,7 +26,8 @@ import {
 import { getTxnMeta, mergeTransactionMetadata, parseTagsAndLinks } from "../core/metadata";
 import { canSaveOccurrence, formPostings, monthlyDrafts, occurrenceKey, possibleDuplicate, remainingAmount, scheduleKey, withSchedule } from "../core/workflows";
 import { mergeRules, type BankRule } from "../core/suggestions";
-import { receiptMime, saveReceipt } from "../receipts";
+import { receiptMime, saveReceipt, savePickedReceipt, type Attachment } from "../receipts";
+import { AttachmentField } from "./AttachmentField";
 import { Icon } from "./Icon";
 import { formatNum, currencyLabel, localDate } from "../format";
 import { format } from "../core/formatter";
@@ -103,19 +104,31 @@ export function LedgerPanel(props: LedgerPanelProps) {
   const [txnNarration, setTxnNarration] = React.useState("");
   const [txnFlag, setTxnFlag] = React.useState<"*" | "!">("*");
   const [txnNote, setTxnNote] = React.useState("");
-  const [txnDocument, setTxnDocument] = React.useState("");
+  // Existing attachments are paths. A local file is only copied on Save.
+  const [attachment, setAttachment] = React.useState<Attachment>("");
 
   const [txnMarkers, setTxnMarkers] = React.useState("");
+  const [moveAttachments, setMoveAttachments] = React.useState<boolean>();
+  const moveWrites = React.useRef(Promise.resolve());
+  function rememberMove(move: boolean) {
+    setMoveAttachments(move);
+    moveWrites.current = moveWrites.current.then(() => api.storage.set("moveAttachments", move)).catch(showError);
+  }
   const [rules, setRules] = React.useState<BankRule[]>([]);
   React.useEffect(() => {
     let active = true;
+    void api.storage.get("moveAttachments").then(saved => {
+      if (active) setMoveAttachments(saved !== false);
+    }).catch(error => {
+      if (active) setMoveAttachments(false);
+      showError(error);
+    });
     void api.storage.get("bankRules").then(saved => {
       if (active && Array.isArray(saved)) setRules(saved);
     }).catch(showError);
     return () => { active = false; };
   }, [api.storage]);
 
-  const [receipt, setReceipt] = React.useState<File>();
   const [saving, setSaving] = React.useState(false);
   const [monthly, setMonthly] = React.useState(false);
   const [occurrence, setOccurrence] = React.useState<string>();
@@ -208,7 +221,6 @@ export function LedgerPanel(props: LedgerPanelProps) {
   function loadForm(txn: Transaction, copy: boolean, date = defaultDate, key?: string) {
     setShowAiModal(false);
     setEditingId(copy ? null : txn.id);
-    setReceipt(undefined);
     setMonthly(!copy && !!getTxnMeta(txn.metadata, scheduleKey));
     setOccurrence(key);
     setTxnDate(copy ? date : txn.date);
@@ -217,7 +229,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
     setTxnFlag(txn.flag);
     setTxnMarkers([...txn.tags.map(tag => "#" + tag), ...txn.links.map(link => "^" + link)].join(" "));
     setTxnNote(getTxnMeta(txn.metadata, "note"));
-    setTxnDocument(copy ? "" : getTxnMeta(txn.metadata, "document"));
+    setAttachment(copy ? "" : getTxnMeta(txn.metadata, "document"));
 
     const debits: PostingEntry[] = [];
     const credits: PostingEntry[] = [];
@@ -287,7 +299,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
     setEditingId(null);
     setEditingBalanceIndex(null);
     setMonth("");
-    setReceipt(undefined);
+    setAttachment("");
     setShowImport(false);
     setRenameTarget(null);
     setShowAiModal(false);
@@ -416,7 +428,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
       narration: txnNarration,
       postings,
       ...markers,
-      metadata: withSchedule(mergeTransactionMetadata(original?.metadata, txnNote, txnDocument), monthly, occurrence),
+      metadata: withSchedule(original?.metadata, monthly, occurrence),
     };
 
     if (!isBalanced(txn)) {
@@ -430,23 +442,24 @@ export function LedgerPanel(props: LedgerPanelProps) {
     const duplicate = possibleDuplicate(ledger.transactions, txn, editingId);
     if (duplicate && !confirm(tFormat("txn.duplicate", duplicate.date, duplicate.payee ?? "", duplicate.narration))) return;
 
-    let savedPath = "";
-    if (receipt) {
-      savedPath = (await saveReceipt(api.drive, fileName, txn, receipt)).name;
-      if (getState().fileId !== fileId) return alert(tFormat("receipt.retained", savedPath));
-      setReceipt(undefined);
-      setTxnDocument(savedPath);
-      txn.metadata = mergeTransactionMetadata(txn.metadata, txnNote, savedPath);
-    }
-    let newLedger: LedgerData;
-    if (editingId) {
-      newLedger = updateTransaction(ledger, editingId, txn);
+    const save = (path: string) => {
+      txn.metadata = mergeTransactionMetadata(txn.metadata, txnNote, path);
+      const updated = editingId ? updateTransaction(ledger, editingId, txn) : addTransaction(ledger, txn);
+      return persist(updated);
+    };
+    if (typeof attachment === "string") {
+      if (!await save(attachment)) return;
+    } else if ("move" in attachment) {
+      const others = ledger.transactions.filter(entry => entry.id !== editingId);
+      if (!await savePickedReceipt(api.drive, fileName, txn.date, attachment, others, save)) return;
     } else {
-      newLedger = addTransaction(ledger, txn);
-    }
-    if (!await persist(newLedger)) {
-      if (savedPath) alert(tFormat("receipt.retained", savedPath));
-      return;
+      const savedPath = (await saveReceipt(api.drive, fileName, txn, attachment)).name;
+      if (getState().fileId !== fileId) return alert(tFormat("receipt.retained", savedPath));
+      setAttachment(savedPath);
+      if (!await save(savedPath)) {
+        alert(tFormat("receipt.retained", savedPath));
+        return;
+      }
     }
 
     // Reset form
@@ -454,7 +467,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
     setTxnPayee("");
     setTxnNarration("");
     setTxnNote("");
-    setTxnDocument("");
+    setAttachment("");
     setDebitEntries([emptyEntry()]);
     setCreditEntries([emptyEntry()]);
     setView("main");
@@ -825,9 +838,8 @@ export function LedgerPanel(props: LedgerPanelProps) {
     setTxnMarkers("");
     setMonthly(false);
     setOccurrence(undefined);
-    setReceipt(undefined);
     setTxnNote("");
-    setTxnDocument("");
+    setAttachment("");
     setTxnDate(date);
     setTxnPayee(payee);
     setTxnNarration(narration);
@@ -984,8 +996,8 @@ export function LedgerPanel(props: LedgerPanelProps) {
       void api.storage.set(modelKey, selectedModel).catch(showError);
       prefillForm(data.date || today, data.payee || "", data.narration || input, debits, credits);
       const first = aiAttachments[0];
-      if (first?.path && aiAttachments.length === 1) setTxnDocument(first.path);
-      else if (first && aiAttachments.length === 1 && receiptMime(first.name)) setReceipt(first.file);
+      if (first?.path && aiAttachments.length === 1) setAttachment(first.path);
+      else if (first && aiAttachments.length === 1 && receiptMime(first.name)) setAttachment(first.file);
     } catch (err) {
       setAiError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -995,7 +1007,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
 
   function linkReceipt(path: string) {
     prefillForm(defaultDate, "", "", [], []);
-    setTxnDocument(path);
+    setAttachment(path);
   }
 
   React.useEffect(() => {
@@ -1061,21 +1073,8 @@ export function LedgerPanel(props: LedgerPanelProps) {
             placeholder={t("txn.note")}
           />
 
-          <label>{t("txn.document")}</label>
-          {receipt ? <div className="accounting-receipt">
-            {receipt.name} · {t("receipt.save")}
-            <button className="accounting-link" onClick={() => setReceipt(undefined)}>{t("ai.attach.remove")}</button>
-          </div> : <input
-            type="text"
-            value={txnDocument}
-            onChange={(e) => setTxnDocument(e.currentTarget.value)}
-            placeholder={t("txn.documentPlaceholder")}
-          />}
-          {!receipt && !txnDocument && <label className="accounting-link">
-            <Icon name="attach" /> {t("ai.attach.button")}
-            <input hidden type="file" accept="image/jpeg,image/png,image/webp,application/pdf"
-              onChange={e => setReceipt(e.currentTarget.files?.[0])} />
-          </label>}
+          <AttachmentField drive={api.drive} moveDefault={moveAttachments} rememberMove={rememberMove}
+            value={attachment} onChange={setAttachment} disabled={saving} />
           {!occurrence && !getTxnMeta(ledger.transactions.find(txn => txn.id === editingId)?.metadata, occurrenceKey) && <label>
             <input type="checkbox" checked={monthly} onChange={e => setMonthly(e.currentTarget.checked)} />
             {" "}{t("txn.monthly")}
@@ -1114,9 +1113,8 @@ export function LedgerPanel(props: LedgerPanelProps) {
             className="accounting-btn"
             disabled={saving} onClick={() => {
               setEditingId(null);
-              setReceipt(undefined);
               setTxnNote("");
-              setTxnDocument("");
+              setAttachment("");
               setView("main");
             }}
           >
@@ -1408,7 +1406,7 @@ export function LedgerPanel(props: LedgerPanelProps) {
           setEditingId(null);
           prefillForm(defaultDate, "", "", [], []);
           setTxnNote("");
-          setTxnDocument("");
+          setAttachment("");
         }}>
           <Icon name="plus" size={18} />{t("txn.new")}
         </button>

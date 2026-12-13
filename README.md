@@ -51,7 +51,14 @@ Click **Guide** in Accounting or the plugin settings. The [offline guide](docs/g
 
 ### Receipts and AI
 
-Attach a receipt in the transaction form to save a copy under `receipts/YYYY/MM` beside the ledger. To link an existing image or PDF, open it and choose **Create a transaction from this receipt** in Accounting. Click the attachment in Journal to open it. Deleting an entry keeps the file.
+Use **Attachment** when creating or editing a transaction to attach one file without AI.
+
+- **Choose from workspace** lets you search by file name or path. **Move to the ledger’s attachment folder on save** starts checked and remembers your last choice. Uncheck it to link the file in place.
+- **Upload** selects a file on your device (JPEG, PNG, WebP, GIF, BMP, TIFF or PDF up to 20 MB). Saving the transaction copies the file into a folder for that ledger and transaction month. For example, June receipts for `books/2026.beancount` go in `books/2026-receipts/06/`. A number is added if the name is taken.
+
+Moves use the same folder as uploads. Canceling before saving leaves files untouched. Editing a transaction keeps its existing attachment in place. If other ledgers also reference the file, leave the move option off. Older KiokuFlow Web versions without file move support link the original in place.
+
+To link an existing image or PDF, open it and choose **Create a transaction from this receipt** in Accounting. Click the attachment in Journal to open it. Deleting an entry keeps the file.
 
 **AI Input** sends the description and account context through the host’s AI service. The web version also sends selected attachments and offers camera capture on supported devices. Desktop supports text prompts and configured models. Check the draft and attachment before saving. The last selected model and remembered CSV rules are stored in plugin settings.
 
