@@ -1,3 +1,5 @@
+import { parse } from "./parser";
+import { format } from "./formatter";
 import { describe, it, expect } from "vitest";
 import { getFiscalYear, getFiscalYearRange, getFiscalYearFileName, carryForward } from "./fiscal";
 import { addTransaction, createEmptyLedger, calculateBalances, getBalancesByType, sumBalances } from "./ledger";
@@ -176,4 +178,13 @@ it("carries all currencies through year end and closes profit into opening capit
     { account: "Equity:OpeningCapital", balances: { JPY: -100, USD: -2.75 } },
   ]);
   expect(getFiscalYearFileName(2025, "")).toBe("2025.beancount");
+});
+
+it("carries forward precise decimal amounts and inferred postings", () => {
+  const ledger = parse('2024-01-01 open Assets:Cash USD\n2024-01-01 open Income:Sales USD\n' +
+    '2024-02-01 * "A"\n  Assets:Cash 0.123456789012345678 USD\n  Income:Sales\n' +
+    '2024-02-02 * "B"\n  Assets:Cash 0.2 USD\n  Income:Sales\n');
+  const text = format(carryForward(ledger, 2025, 1, "USD"));
+  expect(text).toContain("Assets:Cash  0.323456789012345678 USD");
+  expect(text).toContain("Equity:OpeningCapital  -0.323456789012345678 USD");
 });

@@ -15,6 +15,7 @@ A shared [KiokuFlow](https://github.com/takeshy/kiokuflow) and [KiokuFlow Deskto
 - **Double-entry bookkeeping** — every transaction must balance (debits = credits)
 - **Chart of accounts** — hierarchical accounts with five types: Assets, Liabilities, Income, Expenses, Equity
 - **Transaction entry** — sidebar form with payee, narration, multiple postings, tags, and links
+- **[Check rules](#check-rules)** — generate questions from an OKF ontology and review decisions, missing answers, reasoning and sources
 - **Auto-balancing** — leave one posting amount blank and it fills automatically
 - **Dashboard** — compare monthly income and expenses, track net worth, and see spending by account. The layout adapts to the pane width and follows the host theme.
 - **Financial reports** — balance sheet, income statement, trial balance
@@ -39,11 +40,25 @@ The same GitHub Release is used by both hosts. KiokuFlow loads `main.js` directl
 4. Record transactions via **New Transaction** — enter date, payee, narration, and at least two postings
 5. Open **Dashboard** and select a report from the tabs or the dropdown in narrow panes. In **Journal**, search by payee, narration, or account name.
 
+## Check rules
+
+Open **Check rules** in the sidebar, a transaction or the plugin settings. You can use this before creating a ledger. Evaluation runs locally without AI. Closing the window discards the answers and leaves the ledger unchanged.
+
+1. Save the [sample purchasing policy](docs/examples/purchase-approval.md) in your workspace under its original filename.
+2. Click **Check rules** and select `purchase-approval.md`. Search by path or check the box to scan Markdown notes for `type: Ontology` alongside standard ontology paths.
+3. Enter `29800`. The result is **Undecided** until you answer **Within budget?**. Choose **Yes** for **Applies**, then change the amount to `30000` for **Does not apply**. Open **Reasoning** to inspect the conditions or click a source to open the note.
+
+<img src="src/guide/en/rule-check.png" width="560" alt="Purchase approval awaiting a budget check">
+
+Supported formats include standalone JSON-LD, fenced `jsonld` in Markdown and legacy `onto-schema/1` definitions. The picker lists `.jsonld`, `ontology.md`, `*.ontology.json` and files in `Ontologies/` first. Test cases embedded in a note never supply answers to the form.
+
+The [Japanese interface](README_ja.md#個人事業の税務ルール) also offers optional [jp-tax-okf](https://github.com/takeshy/jp-tax-okf/releases/latest) sample rules. Install and update actions contact GitHub, verify the ZIP and write the definitions and sources to `jp-tax-okf/` in the workspace. They store version and checksum information and stop on local edits. If the host has cached an older ZIP, select the latest ZIP from the link shown. On Web, an interrupted install may leave new files in place. Retry to reuse matching files. These examples have not had professional review.
+
 ## Illustrated guide
 
-Click **Guide** in Accounting or the plugin settings. The [offline guide](docs/guide-en.png) covers 15 topics in English and Japanese. Click any screenshot to enlarge it.
+Click **Guide** in Accounting or the plugin settings. The [offline guide](docs/guide-en.png) covers 17 topics in English and Japanese. Click any screenshot to enlarge it.
 
-- **[Transactions](src/guide/en/entry.png)** — Check the ledger path, then enter a transaction or duplicate a recent one. A copy omits the attachment. Use **Fill difference** for an empty amount. Check possible duplicates before saving.
+- **[Transactions](src/guide/en/entry.png)** — Check the ledger path, then enter a transaction or duplicate a recent one. A copy omits the attachment. Use **Fill difference** for an empty amount. Check possible duplicates before saving. **Save & next** keeps the date and clears the other fields. Open **Tags, memo & options** to set up monthly drafts or mark an entry incomplete.
 - **[Monthly drafts](src/guide/en/monthly.png)** — Select **Suggest monthly from next month** on the original entry. Choose a month and review the draft before saving. Short months use the last available day. Stop suggestions by clearing the original checkbox. You can still change past dates. Set up recurring entries again after year-end close.
 - **[Journal](src/guide/en/journal.png)** — Search for `#office` or `^order-12`, click a tag or link, or use **Incomplete** to find entries to mark complete. Reports include incomplete transactions.
 - **[Bank CSV](src/guide/en/csv.png)** — Check duplicate warnings and suggested accounts in the preview. A suggestion requires a unique match in completed entries or a saved rule. Blank descriptions are skipped and refunds are distinct from purchases. Select **Remember for this description** before importing to save the account for that ledger path, bank account, currency and direction.
@@ -51,7 +66,7 @@ Click **Guide** in Accounting or the plugin settings. The [offline guide](docs/g
 
 ### Receipts and AI
 
-Use **Attachment** when creating or editing a transaction to attach one file without AI.
+Use **Attachment** when creating or editing a transaction to attach one file without AI. Drop an image or PDF onto the form, or paste an image. Click the image to enlarge it in the [receipt review](src/guide/en/review.png). Narrow panels show the image above the form. PDFs appear by file name.
 
 - **Choose from workspace** lets you search by file name or path. **Move to the ledger’s attachment folder on save** starts checked and remembers your last choice. Uncheck it to link the file in place.
 - **Upload** selects a file on your device (JPEG, PNG, WebP, GIF, BMP, TIFF or PDF up to 20 MB). Saving the transaction copies the file into a folder for that ledger and transaction month. For example, June receipts for `books/2026.beancount` go in `books/2026-receipts/06/`. A number is added if the name is taken.
@@ -61,6 +76,14 @@ Moves use the same folder as uploads. Canceling before saving leaves files untou
 To link an existing image or PDF, open it and choose **Create a transaction from this receipt** in Accounting. Click the attachment in Journal to open it. Deleting an entry keeps the file.
 
 **AI Input** sends the description and account context through the host’s AI service. The web version also sends selected attachments and offers camera capture on supported devices. Desktop supports text prompts and configured models. Check the draft and attachment before saving. The last selected model and remembered CSV rules are stored in plugin settings.
+
+Check the date, amounts and payment method, especially fields marked **AI estimate**. Drafts with out-of-year dates, incompatible currencies, unknown or inactive accounts, invalid tax categories or unequal totals are rejected. If you send multiple files to the web model, select one file again in the entry form to link it.
+
+After saving a new transaction with an attachment, choose **Read next receipt** on the web or **Enter next receipt** on Desktop.
+
+### Ledger text and precision
+
+Editing a transaction preserves the original text of unrelated entries, including their comments, spacing and line endings. Edit an entry directly in the ledger file if the form cannot preserve its syntax. Debit and credit checks, balance assertions and year-end carry-forward use exact decimal arithmetic. Closing entries still use `Equity:OpeningCapital`. The freee CSV retains exact amounts. The Google Sheets journal receives amounts as text when converting them to numbers would lose digits.
 
 ### Dashboard widget
 
@@ -96,6 +119,8 @@ src/
 | Decimal Places | 0 | Number of decimal places for amounts |
 
 ## Development
+
+Use Node.js 22.18 or newer and Git.
 
 ```bash
 npm install

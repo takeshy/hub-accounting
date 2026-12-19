@@ -46,7 +46,11 @@ export interface TransactionMetadataEntry {
 
 /** A single posting (leg) within a transaction */
 export interface Posting {
+  taxComment?: string;
+  unquotedTax?: boolean;
   comment?: string;
+  /** Retain the source decimal when the numeric amount loses precision. */
+  exactAmount?: string;
   /** Account name */
   account: string;
   /** Amount (positive = debit for Assets/Expenses, credit for others) */
@@ -88,6 +92,7 @@ export interface Transaction {
 
 /** Balance assertion directive */
 export interface BalanceDirective {
+  exactAmount?: string;
   type: "balance";
   date: string;
   account: string;
@@ -138,6 +143,7 @@ export interface DocumentDirective {
 
 /** Price directive */
 export interface PriceDirective {
+  exactAmount?: string;
   type: "price";
   date: string;
   currency: string;
@@ -176,6 +182,7 @@ export interface LedgerData {
 
 /** Ledger error */
 export interface LedgerError {
+  directiveIndex?: number;
   line?: number;
   message: string;
   severity: "error" | "warning";
@@ -194,6 +201,8 @@ export type ReportType = "comparison" | "dashboard" | "journal" | "balance_sheet
 
 /** Plugin settings */
 export interface AccountingSettings {
+  /** Optional defaults for the Japanese tax rule form. */
+  taxProfile?: { blueReturn?: boolean; employees?: number };
   /** Default currency */
   defaultCurrency: string;
   /** Date format for display */

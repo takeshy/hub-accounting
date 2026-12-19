@@ -5,6 +5,8 @@ import { autoBalance } from "./core/ledger";
 import { decimalAmount } from "./core/amount";
 import { findFile, type LedgerFiles } from "./store";
 
+export const MAX_RECEIPT_BYTES = 20 * 1024 * 1024;
+
 export const formats = new Map([
   ["image/jpeg", "jpg"], ["image/png", "png"], ["image/webp", "webp"], ["application/pdf", "pdf"],
   ["image/gif", "gif"], ["image/bmp", "bmp"], ["image/tiff", "tiff"],
@@ -18,7 +20,7 @@ export function receiptMime(path: string) {
 export function receiptExtension(file: File) {
   const ext = formats.get(file.type);
   if (!ext || !file.size) throw new Error(tFormat("ai.attach.unsupported", file.name));
-  if (file.size > 20 * 1024 * 1024) throw new Error(tFormat("ai.attach.tooLarge", file.name));
+  if (file.size > MAX_RECEIPT_BYTES) throw new Error(tFormat("ai.attach.tooLarge", file.name));
   return ext;
 }
 
@@ -90,4 +92,19 @@ export async function savePickedReceipt(
   }
   await restore();
   return false;
+}
+
+/** Web returns base64, Desktop may include a data-URL prefix. */
+export async function readReceiptFile(drive: Pick<LedgerFiles, "readFile">, id: string, path: string): Promise<File> {
+  const name = path.split("/").pop()!;
+  const type = receiptMime(name);
+  if (!type) throw new Error(tFormat("ai.attach.unsupported", name));
+  const data = (await drive.readFile(id)).replace(/^data:[^,]*;base64,/i, "");
+  if (data.length > Math.ceil(MAX_RECEIPT_BYTES / 3) * 4) throw new Error(tFormat("ai.attach.tooLarge", name));
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  const file = new File([bytes], name, { type });
+  receiptExtension(file);
+  return file;
 }

@@ -1,6 +1,6 @@
 {
   "name": "hub-accounting",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Double-entry bookkeeping plugin for KiokuFlow - Beancount-compatible plain-text accounting",
   "main": "main.js",
   "scripts": {
@@ -21,19 +21,21 @@
   "author": "takeshy",
   "license": "MIT",
   "devDependencies": {
+    "@types/big.js": "^7.0.0",
     "@types/node": "^16.11.6",
     "@types/react": "^19.2.2",
     "@types/react-dom": "^19.2.2",
     "esbuild": "^0.25.2",
     "typescript": "^5.0.0",
-    "vitest": "^4.0.18",
-    "@types/big.js": "^7.0.0"
+    "vitest": "^4.0.18"
   },
   "peerDependencies": {
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "dependencies": {
-    "big.js": "^7.0.1"
+    "big.js": "^7.0.1",
+    "fflate": "^0.8.4",
+    "onto-ts": "^0.2.4"
   }
 }

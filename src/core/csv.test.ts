@@ -1,3 +1,4 @@
+import { parse } from "./parser";
 import { describe, it, expect } from "vitest";
 import { exportFreeeCSV } from "./csv";
 import { addTransaction, createEmptyLedger } from "./ledger";
@@ -138,4 +139,10 @@ describe("exportFreeeCSV", () => {
     const csv = exportFreeeCSV(l, "", "9999-12-31", "JPY", mockT);
     expect(csv).toContain("Amazon Books");
   });
+});
+
+it("exports both sides without rounding high precision or inferred amounts", () => {
+  const ledger = parse('2026-01-01 * "Trial"\n  Assets:Cash 0.123456789012345678 USD\n  Income:Sales');
+  const csv = exportFreeeCSV(ledger, "", "9999-12-31", "USD", mockT);
+  expect(csv.split("0.123456789012345678")).toHaveLength(3);
 });

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { saveReceipt, savePickedReceipt } from "./receipts";
+import { readReceiptFile, saveReceipt, savePickedReceipt } from "./receipts";
 import type { Transaction } from "./types";
 
 vi.mock("react", () => ({}));
@@ -65,4 +65,11 @@ it("moves by file identity, keeps shared links and rolls back a failed save usin
   expect(save).toHaveBeenLastCalledWith(dest);
   expect(files.has(path)).toBe(false);
   expect(files.has(dest)).toBe(true);
+});
+
+it.each(["dGVzdA==", "data:image/png;base64,dGVzdA=="])("loads a workspace receipt from Web or Desktop (%s)", async data => {
+  const file = await readReceiptFile({ readFile: async () => data }, "id", "folder/photo.png");
+  expect(file.name).toBe("photo.png");
+  expect(file.type).toBe("image/png");
+  expect(await file.text()).toBe("test");
 });

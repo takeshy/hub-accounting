@@ -3,20 +3,19 @@
  * Converts structured LedgerData back to plain-text beancount format.
  */
 
+import Big from "big.js";
+import { formatNum } from "../format";
 import { LedgerData, Directive, Transaction, Posting } from "../types";
 
-/** Format a number with optional decimal places */
-function formatAmount(amount: number, decimalPlaces: number = 0): string {
-  if (decimalPlaces === 0 && Number.isInteger(amount)) {
-    return amount.toLocaleString("en-US");
-  }
-  const padded = amount.toLocaleString("en-US", {
-    minimumFractionDigits: decimalPlaces,
-    maximumFractionDigits: decimalPlaces,
-  });
-  return Number(padded.replace(/,/g, "")) === amount
+/** Pad amounts for display, but never round a ledger entry to the report precision. */
+export function formatLedgerAmount(value: Pick<Posting, "amount" | "exactAmount">, decimalPlaces: number): string {
+  if (value.amount === null) return "";
+  if (value.exactAmount) return value.exactAmount;
+  const amount = value.amount;
+  const padded = formatNum(amount, decimalPlaces);
+  return new Big(padded.replace(/,/g, "")).eq(amount)
     ? padded
-    : amount.toLocaleString("en-US", { maximumSignificantDigits: 21 });
+    : new Big(amount).toFixed();
 }
 
 /** Format a single posting line */
@@ -25,7 +24,7 @@ function formatPosting(p: Posting, decimalPlaces: number): string {
     return `  ${p.account}`;
   }
   const cur = p.currency || "???";
-  return `  ${p.account}  ${formatAmount(p.amount, decimalPlaces)} ${cur}`;
+  return `  ${p.account}  ${formatLedgerAmount(p, decimalPlaces)} ${cur}`;
 }
 
 /** Format a transaction to beancount text */
@@ -77,7 +76,7 @@ function formatTransaction(txn: Transaction, decimalPlaces: number, inlineCommen
     const p = txn.postings[i];
     parts.push(formatPosting(p, decimalPlaces) + (p.comment ? " " + p.comment : ""));
     if (p.taxCategory) {
-      parts.push(`    tax-category: ${p.taxCategory}`);
+      parts.push(`    tax-category: ${p.unquotedTax ? p.taxCategory : JSON.stringify(p.taxCategory)}${p.taxComment ? " " + p.taxComment : ""}`);
     }
     if (p.metadata) {
       for (const [key, value] of p.metadata) {
@@ -93,7 +92,12 @@ function formatTransaction(txn: Transaction, decimalPlaces: number, inlineCommen
 }
 
 /** Format a directive to beancount text */
-function formatDirective(dir: Directive, decimalPlaces: number): string {
+export function formatDirective(dir: Directive, decimalPlaces: number): string {
+  const text = directiveText(dir, decimalPlaces);
+  return dir.inlineComment && dir.type !== "transaction" ? text + " " + dir.inlineComment : text;
+}
+
+function directiveText(dir: Directive, decimalPlaces: number): string {
   switch (dir.type) {
     case "option":
       return `option ${JSON.stringify(dir.key)} ${JSON.stringify(dir.value)}`;
@@ -106,7 +110,7 @@ function formatDirective(dir: Directive, decimalPlaces: number): string {
     case "close":
       return `${dir.date} close ${dir.account}`;
     case "balance":
-      return `${dir.date} balance ${dir.account} ${formatAmount(dir.amount, decimalPlaces)} ${dir.currency}`;
+      return `${dir.date} balance ${dir.account} ${formatLedgerAmount(dir, decimalPlaces)} ${dir.currency}`;
     case "pad":
       return `${dir.date} pad ${dir.account} ${dir.padAccount}`;
     case "commodity":
@@ -124,7 +128,7 @@ function formatDirective(dir: Directive, decimalPlaces: number): string {
       return line;
     }
     case "price":
-      return `${dir.date} price ${dir.currency} ${formatAmount(dir.amount, decimalPlaces)} ${dir.targetCurrency}`;
+      return `${dir.date} price ${dir.currency} ${formatLedgerAmount(dir, decimalPlaces)} ${dir.targetCurrency}`;
     case "transaction":
       return formatTransaction(dir.data, decimalPlaces, dir.inlineComment);
     case "comment":
@@ -138,8 +142,5 @@ export function format(ledger: LedgerData, decimalPlaces: number = 0): string {
     return "\n";
   }
 
-  return ledger.directives.map((dir) => {
-    const text = formatDirective(dir, decimalPlaces);
-    return dir.inlineComment && dir.type !== "transaction" ? text + " " + dir.inlineComment : text;
-  }).join("\n") + "\n";
+  return ledger.directives.map((dir) => formatDirective(dir, decimalPlaces)).join("\n") + "\n";
 }

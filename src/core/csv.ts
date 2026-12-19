@@ -3,7 +3,8 @@
  * Generates CSV compatible with freee's 仕訳帳インポート format.
  */
 
-import { LedgerData, TaxCategory, Posting } from "../types";
+import { LedgerData, Posting } from "../types";
+import { decimalAmount } from "./amount";
 import { autoBalance, getAccountType } from "./ledger";
 import { taxLabel, splitAccount } from "./account-utils";
 
@@ -44,8 +45,9 @@ export function exportFreeeCSV(
     const debits: Posting[] = [];
     const credits: Posting[] = [];
     for (const p of postings) {
-      if (p.amount! > 0) debits.push(p);
-      else if (p.amount! < 0) credits.push(p);
+      const amount = decimalAmount(p);
+      if (amount.gt(0)) debits.push(p);
+      else if (amount.lt(0)) credits.push(p);
     }
 
     // Build narration string
@@ -65,19 +67,17 @@ export function exportFreeeCSV(
       const [cMain, cSub] = c ? splitAccount(c.account, i18nFn) : ["", ""];
       const dTax = d ? taxLabel(d.taxCategory, dAccType) : "";
       const cTax = c ? taxLabel(c.taxCategory, cAccType) : "";
-      const dAmt = d ? Math.abs(d.amount!) : 0;
-      const cAmt = c ? Math.abs(c.amount!) : 0;
 
       const row = [
         txn.date,
         csvField(dMain),
         csvField(dSub),
         dTax,
-        dAmt ? String(dAmt) : "",
+        d ? decimalAmount(d).abs().toFixed() : "",
         csvField(cMain),
         csvField(cSub),
         cTax,
-        cAmt ? String(cAmt) : "",
+        c ? decimalAmount(c).abs().toFixed() : "",
         csvField(i === 0 ? narration : ""),
       ].join(",");
 

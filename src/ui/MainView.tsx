@@ -11,6 +11,7 @@ import { getTxnMeta } from "../core/metadata";
 import { Comparison } from "./Comparison";
 import { matchesMarker, monthRange } from "../core/workflows";
 import { removeTransaction, updateTransaction } from "../core/ledger";
+import { formatLedgerAmount } from "../core/formatter";
 import { formatNum, currencyLabel, localDate } from "../format";
 
 import {
@@ -351,7 +352,7 @@ function JournalView({ api, ledger, transactions }: { api: PluginAPI; ledger: Le
                   <span className="accounting-posting-account">{tAccount(p.account)}</span>
                 </HoverTooltip>
                 <span className={`accounting-posting-amount ${(p.amount || 0) < 0 ? "accounting-negative" : ""}`}>
-                  {p.amount !== null ? formatNum(p.amount, settings.decimalPlaces) : ""}{" "}
+                  {formatLedgerAmount(p, settings.decimalPlaces)}{" "}
                   <HoverTooltip ledger={ledger} type="currency" name={p.currency}>
                     <span>{currencyLabel(p.currency)}</span>
                   </HoverTooltip>

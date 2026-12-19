@@ -2,11 +2,12 @@
  * Fiscal year calculation and year-end carry-forward.
  */
 
+import { amountFields } from "./amount";
 import { LedgerData, Account, Directive } from "../types";
 import { uid, localDate } from "../format";
 import {
-  calculateBalances,
-  getBalancesByType,
+  exactBalances,
+  getAccountType,
   refreshErrors,
 } from "./ledger";
 
@@ -61,12 +62,9 @@ export function carryForward(
 ): LedgerData {
   const { start } = getFiscalYearRange(newYear, startMonth);
   const { end } = getFiscalYearRange(newYear - 1, startMonth);
-  const balances = calculateBalances(oldLedger, end);
-  const byType = getBalancesByType(balances);
-  const currencies = [...new Set([currency, ...balances.flatMap((ab) => Object.keys(ab.balances))])];
-
-  // Reuse accounts from old ledger
-  const nonzero = new Set(balances.filter((b) => Object.values(b.balances).some((v) => v !== 0)).map((b) => b.account));
+  const balances = exactBalances(oldLedger, end);
+  const currencies = [...new Set([currency, ...Array.from(balances.values()).flatMap(units => [...units.keys()])])];
+  const nonzero = new Set([...balances].filter(([, units]) => [...units.values()].some(v => !v.eq(0))).map(([name]) => name));
   const accounts: Account[] = oldLedger.accounts
     .filter((a) => !a.closeDate || a.closeDate >= start || nonzero.has(a.name))
     .map((a) => ({
@@ -110,19 +108,20 @@ export function carryForward(
 
   // Carry forward each Asset/Liability/Equity account balance
   for (const type of ["Assets", "Liabilities", "Equity"] as const) {
-    for (const ab of byType[type]) {
+    for (const [account, units] of balances) {
+      if (getAccountType(account) !== type) continue;
       // The balancing legs already close the year's income into opening capital.
-      if (ab.account === equityAccount) continue;
-      for (const [unit, amount] of Object.entries(ab.balances)) {
-        if (amount === 0) continue;
+      if (account === equityAccount) continue;
+      for (const [unit, amount] of units) {
+        if (amount.eq(0)) continue;
         const txn = {
           id: uid(),
           date: start,
           flag: "*" as const,
-          narration: `繰越 ${ab.account}`,
+          narration: `繰越 ${account}`,
           postings: [
-            { account: ab.account, amount, currency: unit },
-            { account: equityAccount, amount: -amount, currency: unit },
+            { account, ...amountFields(amount), currency: unit },
+            { account: equityAccount, ...amountFields(amount.times(-1)), currency: unit },
           ],
           tags: ["carry-forward"],
           links: [],

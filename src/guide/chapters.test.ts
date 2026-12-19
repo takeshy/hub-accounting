@@ -3,7 +3,7 @@ import { chapters } from "./chapters";
 
 it("provides the same illustrated topics in both languages", () => {
   const { en, ja } = chapters;
-  expect(en).toHaveLength(15);
+  expect(en).toHaveLength(17);
   expect(ja.map(c => c.image.split("/").pop())).toEqual(en.map(c => c.image.split("/").pop()));
   for (const chapter of [...en, ...ja]) {
     expect(chapter.image).toBeTruthy();

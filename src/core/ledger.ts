@@ -2,12 +2,9 @@
  * Ledger engine: balance calculation, validation, transaction operations.
  */
 
-import Big from "big.js";
-import { amountFields, decimalAmount } from "./amount";
 import {
   LedgerData,
   Transaction,
-  Posting,
   Account,
   AccountBalance,
   LedgerError,
@@ -18,6 +15,8 @@ import {
   PadDirective,
   LedgerTemplate,
 } from "../types";
+import Big from "big.js";
+import { amountFields, decimalAmount } from "./amount";
 import { uid, localDate } from "../format";
 
 /** Extract account type from full account name */
@@ -26,48 +25,30 @@ export function getAccountType(name: string): AccountType | null {
   return ACCOUNT_TYPES.includes(prefix as AccountType) ? (prefix as AccountType) : null;
 }
 
-/** Check if a transaction is balanced (sum of postings ≈ 0) */
-export function isBalanced(txn: Pick<Transaction, "postings">, tolerance: number = 0.005): boolean {
-  if (txn.postings.length < 2) return false;
-  // Group by currency
-  const sums = new Map<string, number>();
-  let nullCount = 0;
-
+function postingSums(txn: Pick<Transaction, "postings">) {
+  const sums = new Map<string, Big>();
   for (const p of txn.postings) {
-    if (p.amount === null) {
-      nullCount++;
-      continue;
-    }
-    if (!Number.isFinite(p.amount)) return false;
-    const cur = p.currency || "???";
-    sums.set(cur, (sums.get(cur) || 0) + p.amount);
+    if (p.amount === null) continue;
+    const unit = p.currency || "???";
+    sums.set(unit, decimalAmount(p).plus(sums.get(unit) ?? 0));
   }
-
-  // At most one posting can have null amount (auto-balanced)
-  if (nullCount > 1) return false;
-  if (nullCount === 1) return sums.size === 1; // Auto-balance only supports single-currency txns
-
-  for (const sum of sums.values()) {
-    if (Math.abs(sum) > tolerance) return false;
-  }
-  return true;
+  return sums;
 }
 
-/** Auto-fill a null posting amount to balance the transaction */
+export function isBalanced(txn: Pick<Transaction, "postings">): boolean {
+  if (txn.postings.length < 2 || txn.postings.some(p => p.amount !== null && !Number.isFinite(p.amount))) return false;
+  const missing = txn.postings.filter(p => p.amount === null).length;
+  const sums = postingSums(txn);
+  if (missing) return missing === 1 && sums.size === 1;
+  return [...sums.values()].every(sum => sum.eq(0));
+}
+
 export function autoBalance(txn: Transaction): Transaction {
-  const nullIdx = txn.postings.findIndex((p) => p.amount === null);
-  if (nullIdx === -1) return txn;
-
-  const other = txn.postings.filter(p => p.amount !== null);
-  if (other.length !== txn.postings.length - 1 || new Set(other.map(p => p.currency)).size !== 1) return txn;
-  const sum = other.reduce((value, p) => value.minus(decimalAmount(p)), new Big(0));
-  const postings = [...txn.postings];
-  postings[nullIdx] = { ...postings[nullIdx], ...amountFields(sum), currency: other[0].currency };
+  if (!txn.postings.some(p => p.amount === null) || !isBalanced(txn)) return txn;
+  const [[currency, sum]] = postingSums(txn);
+  const postings = txn.postings.map(p => p.amount === null
+    ? { ...p, ...amountFields(sum.times(-1)), currency } : p);
   return { ...txn, postings };
-}
-
-export function activeOn(account: Account, date: string): boolean {
-  return account.openDate <= date && (!account.closeDate || date <= account.closeDate);
 }
 
 export function exactBalances(ledger: LedgerData, upToDate?: string) {
@@ -90,28 +71,12 @@ export function calculateBalances(
   ledger: LedgerData,
   upToDate?: string
 ): AccountBalance[] {
-  const balances = new Map<string, Map<string, number>>();
-
-  for (const txn of ledger.transactions) {
-    if (upToDate && txn.date > upToDate) continue;
-
-    const balanced = autoBalance(txn);
-    for (const p of balanced.postings) {
-      if (p.amount === null) continue;
-      if (!balances.has(p.account)) {
-        balances.set(p.account, new Map());
-      }
-      const accBal = balances.get(p.account)!;
-      const cur = p.currency || "???";
-      accBal.set(cur, (accBal.get(cur) || 0) + p.amount);
-    }
-  }
-
+  const balances = exactBalances(ledger, upToDate);
   const result: AccountBalance[] = [];
   for (const [account, balMap] of balances) {
     const balObj: Record<string, number> = {};
     for (const [cur, amt] of balMap) {
-      balObj[cur] = amt;
+      balObj[cur] = amt.toNumber();
     }
     result.push({ account, balances: balObj });
   }
@@ -153,31 +118,25 @@ export function sumBalances(
   accountBalances: AccountBalance[],
   currency: string
 ): number {
-  let total = 0;
-  for (const ab of accountBalances) {
-    total += ab.balances[currency] || 0;
-  }
-  return total;
+  return accountBalances.reduce((sum, ab) => sum.plus(ab.balances[currency] ?? 0), new Big(0)).toNumber();
 }
 
-function subtreeBalance(balances: AccountBalance[], account: string, currency: string): number {
-  return sumBalances(balances.filter((b) => b.account === account || b.account.startsWith(account + ":")), currency);
+function subtreeBalance(ledger: LedgerData, date: string, account: string, currency: string): Big {
+  let sum = new Big(0);
+  for (const [name, units] of exactBalances(ledger, shiftDate(date, -1))) {
+    if (name === account || name.startsWith(account + ":")) sum = sum.plus(units.get(currency) ?? 0);
+  }
+  return sum;
+}
+
+export function activeOn(account: Account, date: string): boolean {
+  return account.openDate <= date && (!account.closeDate || date <= account.closeDate);
 }
 
 /** Validate a ledger and return errors */
 export function validate(ledger: LedgerData): LedgerError[] {
   const errors: LedgerError[] = [];
-  const openAccounts = new Set<string>();
-  const closedAccountDates = new Map<string, string>();
-
-  // Check open/close directives
-  for (const acc of ledger.accounts) {
-    openAccounts.add(acc.name);
-    if (acc.closeDate) {
-      closedAccountDates.set(acc.name, acc.closeDate);
-    }
-  }
-
+  const accounts = new Map(ledger.accounts.map(a => [a.name, a]));
   // Check transactions
   for (const txn of ledger.transactions) {
     // Check balance
@@ -190,13 +149,14 @@ export function validate(ledger: LedgerData): LedgerError[] {
 
     // Check accounts exist
     for (const p of txn.postings) {
-      if (!openAccounts.has(p.account)) {
+      const account = accounts.get(p.account);
+      if (!account) {
         errors.push({
           message: `Account "${p.account}" used in transaction on ${txn.date} is not opened`,
           severity: "warning",
         });
       }
-      const closeDate = closedAccountDates.get(p.account);
+      const closeDate = account?.closeDate;
       if (closeDate && txn.date > closeDate) {
         errors.push({
           message: `Account "${p.account}" was closed on ${closeDate} but used on ${txn.date}`,
@@ -207,16 +167,17 @@ export function validate(ledger: LedgerData): LedgerError[] {
   }
 
   // Check balance assertions
-  for (const dir of ledger.directives) {
+  for (const [directiveIndex, dir] of ledger.directives.entries()) {
     if (dir.type === "balance") {
       // Beancount's balance directive is evaluated at the beginning of the day.
-      const balances = calculateBalances(ledger, shiftDate(dir.date, -1));
-      const actual = subtreeBalance(balances, dir.account, dir.currency);
-      if (Math.abs(actual - dir.amount) > 0.005) {
+      const actual = subtreeBalance(ledger, dir.date, dir.account, dir.currency).toFixed();
+      const expected = decimalAmount(dir).toFixed();
+      if (actual !== expected) {
         errors.push({
-          message: `Balance assertion failed for ${dir.account} on ${dir.date}: expected ${dir.amount} ${dir.currency}, got ${actual} ${dir.currency}`,
+          message: `Balance assertion failed for ${dir.account} on ${dir.date}: expected ${expected} ${dir.currency}, got ${actual} ${dir.currency}`,
+          directiveIndex,
           messageKey: "error.balanceAssertion",
-          messageArgs: [dir.account, dir.date, dir.amount, dir.currency, actual],
+          messageArgs: [dir.account, dir.date, expected, dir.currency, actual],
           severity: "error",
         });
       }
@@ -322,6 +283,19 @@ export function addBalanceDirective(
   });
 }
 
+// Re-reading a file creates new directive objects. An old array position may
+// now belong to a different assertion, even when the directive type matches.
+export function updateBalanceDirective(
+  ledger: LedgerData, original: BalanceDirective, replacement: BalanceDirective,
+): LedgerData | null {
+  if (!ledger.directives.includes(original)) return null;
+  return refreshErrors({
+    ...ledger,
+    directives: ledger.directives.map(dir => dir === original
+      ? { ...replacement, inlineComment: dir.inlineComment } : dir),
+  });
+}
+
 /**
  * Process pad directives: generate padding transactions to fill the gap
  * between the current account balance and the next balance assertion.
@@ -354,11 +328,9 @@ export function processPadDirectives(ledger: LedgerData): LedgerData {
     if (currencies.has(nextBalance.currency)) continue;
     currencies.add(nextBalance.currency);
     applied.set(pad, currencies);
-    const balancesBefore = calculateBalances(result, shiftDate(nextBalance.date, -1));
-    const currentAmount = subtreeBalance(balancesBefore, pad.account, nextBalance.currency);
-    const diff = nextBalance.amount - currentAmount;
-
-    if (Math.abs(diff) < 0.005) continue;
+    const current = subtreeBalance(result, nextBalance.date, pad.account, nextBalance.currency);
+    const diff = decimalAmount(nextBalance).minus(current);
+    if (diff.eq(0)) continue;
 
     const txn: Transaction = {
       id: uid(),
@@ -367,8 +339,8 @@ export function processPadDirectives(ledger: LedgerData): LedgerData {
       flag: "*",
       narration: `Pad adjustment for ${pad.account}`,
       postings: [
-        { account: pad.account, amount: diff, currency: nextBalance.currency },
-        { account: pad.padAccount, amount: -diff, currency: nextBalance.currency },
+        { account: pad.account, ...amountFields(diff), currency: nextBalance.currency },
+        { account: pad.padAccount, ...amountFields(diff.times(-1)), currency: nextBalance.currency },
       ],
       tags: ["pad"],
       links: [],

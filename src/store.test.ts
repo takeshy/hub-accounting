@@ -96,3 +96,28 @@ it("keeps the transaction being edited when another entry is marked complete", a
   expect(drive.files.get("A")).toContain('* "Updated"');
   expect(drive.files.get("A")).toContain('* "B"');
 });
+
+it("retains raw text, CRLF and legacy tax metadata across repeated edits and deletions", async () => {
+  const drive = memoryDrive();
+  const prefix = '; original  \r\nplugin "custom"\r\n\r\n2026-01-01 * "First"\r\n  Assets:Cash  0.123456789012345678 USD\r\n  Income:Sales\r\n\r\n';
+  const editable = '2026-01-02 * "Second" ; comment\r\n  Expenses:Books  12 USD\r\n    tax-category: taxable_10 ; legacy\r\n  Assets:Cash\r\n';
+  drive.files.set("A", prefix + editable);
+  await openLedger(drive, "A", "2026.bean");
+  const first = getState().ledger!;
+  const transaction = first.transactions[1];
+  const added = addTransaction(first, { ...transaction, narration: "Added" });
+  await saveLedger(first, added);
+  const edited = updateTransaction(added, transaction.id, { narration: "Edited" });
+  await saveLedger(added, edited);
+  await saveLedger(edited, removeTransaction(edited, added.transactions[2].id));
+  expect(drive.files.get("A")).toBe(prefix + editable.replace("Second", "Edited"));
+});
+
+it("leaves the original ledger intact if a posting could not be parsed", async () => {
+  const drive = memoryDrive();
+  drive.files.set("A", '2026-01-01 * "Broken"\n  Assets:Cash 12.3.4 USD\n  Income:Sales');
+  await openLedger(drive, "A", "2026.bean");
+  const before = getState().ledger!;
+  await expect(saveLedger(before, updateTransaction(before, before.transactions[0].id, { narration: "Edit" }))).rejects.toThrow();
+  expect(drive.updateFile).not.toHaveBeenCalled();
+});

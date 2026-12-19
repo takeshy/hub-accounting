@@ -5,6 +5,8 @@
 import { Guide } from "../guide/Guide";
 import * as React from "react";
 import { t, getLanguage } from "../i18n";
+import { RuleTools } from "./RuleCheckModal";
+import type { RuleHost } from "../ontology";
 import { useLanguage } from "./useLanguage";
 import { setState } from "../store";
 import { AccountingSettings, DEFAULT_SETTINGS } from "../types";
@@ -14,11 +16,7 @@ const currencies = [
   "CAD", "CHF", "NZD", "INR", "THB", "MYR", "IDR", "PHP", "VND", "BRL",
 ];
 
-interface PluginAPI {
-  storage: {
-    get(key: string): Promise<unknown>;
-    set(key: string, value: unknown): Promise<void>;
-  };
+interface PluginAPI extends RuleHost {
   language?: string;
 }
 
@@ -31,7 +29,8 @@ export function SettingsPanel(props: SettingsPanelProps) {
   const [customCurrency, setCustomCurrency] = React.useState(false);
   const [settings, setLocalSettings] = React.useState<AccountingSettings>(DEFAULT_SETTINGS);
 
-  useLanguage(props.language ?? props.api.language);
+  const japanese = useLanguage(props.language ?? props.api.language) === "ja";
+  const profile = settings.taxProfile;
 
   React.useEffect(() => {
     (async () => {
@@ -45,6 +44,10 @@ export function SettingsPanel(props: SettingsPanelProps) {
   }, []);
 
   async function handleSave() {
+    if (profile?.employees !== undefined && (!Number.isSafeInteger(profile.employees) || profile.employees < 0)) {
+      alert("従業員数は 0 以上の整数で入力してください。");
+      return;
+    }
     if (!/^[A-Z][A-Z0-9]*$/.test(settings.defaultCurrency)) {
       alert(t("settings.invalidCurrency"));
       return;
@@ -146,6 +149,25 @@ export function SettingsPanel(props: SettingsPanelProps) {
         </select>
       </div>
 
+      {japanese && <details className="accounting-tax-profile">
+        <summary>事業者設定（税務判定の初期値）</summary>
+        <div className="accounting-form">
+          <label htmlFor="accounting-blue">青色申告</label>
+          <select id="accounting-blue" value={String(profile?.blueReturn ?? "")} onChange={e => {
+            const value = e.currentTarget.value;
+            setLocalSettings({ ...settings, taxProfile: { ...profile, blueReturn: value === "" ? undefined : value === "true" } });
+          }}>
+            <option value="">未設定</option><option value="true">はい</option><option value="false">いいえ</option>
+          </select>
+          <label htmlFor="accounting-employees">従業員数（人）</label>
+          <input id="accounting-employees" type="number" min="0" step="1" placeholder="未設定" value={profile?.employees ?? ""}
+            onChange={e => {
+              const employees = e.currentTarget.value === "" ? undefined : e.currentTarget.valueAsNumber;
+              setLocalSettings({ ...settings, taxProfile: { ...profile, employees } });
+            }} />
+        </div>
+        <small>税務判定で使う初期値です。判定ごとに変更できます。</small>
+      </details>}
       <div className="accounting-form-actions">
         <button className="accounting-btn accounting-btn-primary" onClick={handleSave}>
           {t("save")}
@@ -154,6 +176,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
           {t("reset")}
         </button>
       </div>
+      <RuleTools api={props.api} profile={profile} manage />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   isBalanced,
+  updateBalanceDirective,
   autoBalance,
   calculateBalances,
   addTransaction,
@@ -11,6 +12,7 @@ import {
   refreshErrors,
   processPadDirectives,
 } from "./ledger";
+import { parse } from "./parser";
 import { Transaction, LedgerData } from "../types";
 
 function makeTxn(overrides: Partial<Transaction> = {}): Transaction {
@@ -528,4 +530,45 @@ it("recalculates pad per currency without writing synthetic transactions into th
   expect(result.directives).toHaveLength(3);
   expect(calculateBalances(result)[0].balances).toEqual({ USD: 5.5, JPY: 1000 });
   expect(isBalanced({ postings: [] })).toBe(false);
+});
+
+it("rejects a stale balance edit after another save shifted the directives", () => {
+  const balances = '2025-01-02 balance Assets:Cash 1000 JPY\n2025-01-02 balance Income:Sales -1000 JPY\n';
+  const old = parse('2025-01-01 * "Sale"\n  Assets:Cash 1000 JPY\n  Income:Sales -1000 JPY\n' + balances);
+  const selected = old.directives[1];
+  if (selected.type !== "balance") throw new Error("Missing balance");
+  const current = parse(balances);
+  expect(updateBalanceDirective(current, selected, { ...selected, amount: 0 })).toBeNull();
+  expect(current.directives[1]).toMatchObject({ account: "Income:Sales", amount: -1000 });
+  expect(updateBalanceDirective(old, selected, { ...selected, amount: 0 })?.directives[1]).toMatchObject({ amount: 0 });
+});
+
+it("requires exact totals even for differences below one cent", () => {
+  const check = (credit: string) => isBalanced(parse([
+    '2026-01-01 * "Split"', "  Assets:Cash 0.1 USD", "  Assets:Bank 0.2 USD",
+    "  Income:Sales -" + credit + " USD",
+  ].join("\n")).transactions[0]);
+  expect(check("0.3")).toBe(true);
+  expect(check("0.301")).toBe(false);
+  expect(check("0.300000000000000001")).toBe(false);
+});
+
+it("evaluates exact subtree balances and targets the failing assertion, even with a duplicate date", () => {
+  const ledger = refreshErrors(parse([
+    "2026-01-01 open Assets:Cash USD", "2026-01-01 open Equity:Capital USD",
+    "2026-01-01 pad Assets:Cash Equity:Capital",
+    "2026-01-02 balance Assets:Cash 0.123456789012345678 USD",
+    "2026-01-02 balance Assets:Cash 0.123456789012345679 USD ; second",
+    "2026-01-02 balance Assets 0.123456789012345678 USD",
+  ].join("\n")));
+  expect(ledger.transactions[0].postings[0].exactAmount).toBe("0.123456789012345678");
+  expect(ledger.errors).toMatchObject([{
+    directiveIndex: 4,
+    messageArgs: ["Assets:Cash", "2026-01-02", "0.123456789012345679", "USD", "0.123456789012345678"],
+  }]);
+  const dir = ledger.directives[4];
+  if (dir.type !== "balance") throw Error("Expected balance");
+  const corrected = updateBalanceDirective(ledger, dir, { ...dir, exactAmount: "0.123456789012345678" });
+  expect(corrected?.errors).toEqual([]);
+  expect(corrected?.directives[4].inlineComment).toBe("; second");
 });

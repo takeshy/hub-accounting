@@ -2,7 +2,9 @@ import enhome from "./en/home.png";
 import ensettings from "./en/settings.png";
 import encreate from "./en/create.png";
 import enentry from "./en/entry.png";
+import enrules from "./en/rule-check.png";
 import enai from "./en/ai.png";
+import enreview from "./en/review.png";
 import enjournal from "./en/journal.png";
 import enmonthly from "./en/monthly.png";
 import entemplate from "./en/template.png";
@@ -17,7 +19,9 @@ import jahome from "./ja/home.png";
 import jasettings from "./ja/settings.png";
 import jacreate from "./ja/create.png";
 import jaentry from "./ja/entry.png";
+import jarules from "./ja/rule-check.png";
 import jaai from "./ja/ai.png";
+import jareview from "./ja/review.png";
 import jajournal from "./ja/journal.png";
 import jamonthly from "./ja/monthly.png";
 import jatemplate from "./ja/template.png";
@@ -38,9 +42,13 @@ export const chapters = {
     { title: "Ledger files", image: encreate,
       text: "Choose New Ledger for the current fiscal year or open a .beancount, .bean or .ledger file in KiokuFlow. When there are several annual ledgers in your directory, use the year selector to switch." },
     { title: "Transactions", image: enentry,
-      text: "Choose New Transaction and enter the date, payee and description. Select debit and credit accounts. Leave one amount empty for automatic balancing or use Fill difference. Review any duplicate warning before saving. Choose from workspace lets you move the file on save. The checkbox starts checked and remembers your last choice. Uncheck it to link the original in place. Upload copies a device file when you save. For example, June receipts for 2026.beancount go in 2026-receipts/06/." },
+      text: "Choose New Transaction and enter the date, payee and description. Select debit and credit accounts. Leave one amount empty for automatic balancing or use Fill difference. Open Tags, memo & options for monthly drafts or incomplete entries. Save & next keeps the date and clears the other fields. Under Attachment, Choose from workspace lets you move the file on save. The checkbox starts checked and remembers your last choice. Uncheck it to link the original in place. Upload copies a device file when you save. For example, June receipts for 2026.beancount go in 2026-receipts/06/." },
+    { title: "Check rules", image: enrules,
+      text: "Choose Check rules in the sidebar or a transaction. Select a .jsonld file or an OKF note. Search by path or scan Markdown notes for type: Ontology. Undecided highlights the questions you still need to answer. Open Reasoning or follow a source link to review the result. Answers stay in this window and leave the ledger unchanged." },
     { title: "AI and receipts", image: enai,
       text: "Choose a model and describe the transaction. On the web you can also attach an image or PDF for the model to read. Check the draft before saving. To skip AI, attach a receipt directly in the transaction form or link an open workspace file." },
+    { title: "Check the receipt", image: enreview,
+      text: "Drop an image or PDF on the entry form, or paste an image. Click the preview to enlarge it. Compare the date, amounts and payment method with the receipt, especially fields marked AI estimate. After saving a new entry with an attachment, choose Read next receipt on the web or Enter next receipt on Desktop. Desktop AI accepts text only." },
     { title: "Journal", image: enjournal,
       text: "Search by payee, description or account. Click #tags and ^links to filter. Use Incomplete to review pending entries and mark them complete. Duplicating an entry leaves out the attachment." },
     { title: "Monthly drafts", image: enmonthly,
@@ -70,9 +78,13 @@ export const chapters = {
     { title: "帳簿の作成と選択", image: jacreate,
       text: "「新規帳簿」で今年度の帳簿を作ります。既存の .beancount、.bean、.ledger ファイルは KiokuFlow から開きます。保存先に年度別の帳簿が複数あれば年度欄で切り替えられます。" },
     { title: "仕訳の入力", image: jaentry,
-      text: "「新規取引」で日付、取引先、摘要を入力し、借方と貸方の科目を選びます。金額を1か所空けると自動で貸借が合います。「差額を入力」で金額を確認でき、重複の警告が出たら保存前に内容を確認できます。「ワークスペースから選択」で選んだファイルは保存時に移動します。移動のチェックは初回オンで、次回から前回の選択を引き継ぎます。オフなら元の場所を参照します。「アップロード」は端末からコピーします。2026.beancount の6月分は 2026-receipts/06/ に入ります。" },
+      text: "「新規取引」で日付、取引先、摘要を入力し、借方と貸方の科目を選びます。金額を1か所空けると自動で貸借が合います。「差額を入力」で金額を確認でき、重複の警告が出たら保存前に内容を確認できます。「タグ・メモ・その他の設定」で定期仕訳や未確定を選べます。「保存して次へ」は日付だけを残します。「添付ファイル」の「ワークスペースから選択」で選んだファイルは保存時に移動します。移動のチェックは初回オンで、次回から前回の選択を引き継ぎます。オフなら元の場所を参照します。「アップロード」は端末からコピーします。2026.beancount の6月分は 2026-receipts/06/ に入ります。" },
+    { title: "ルールで判定", image: jarules,
+      text: "サイドバーか仕訳の「ルールで判定」で .jsonld ファイルや OKF ノートを選びます。ファイル名で検索するか、ノートの type: Ontology を探せます。「未確定」なら、枠で示された項目に回答してください。「判定の根拠」や出典のリンクから条件を確認できます。税務判定の見本は「個人事業の税務ルール」から取り込めます。判定しても仕訳は変わりません。" },
     { title: "AI入力と領収書", image: jaai,
       text: "モデルを選び取引内容を入力します。Web版では画像やPDFを添付してAIに送れます。仕訳案を確認して保存します。AIを使わずに入力フォームから領収書を添付したり、開いているファイルを紐付けたりすることもできます。" },
+    { title: "領収書と仕訳の照合", image: jareview,
+      text: "入力画面に画像やPDFを1件ドロップするか、画像を貼り付けます。画像はクリックで拡大できます。「AI推定」の項目を中心に、日付、金額、支払方法を領収書と照合します。添付付きの新規取引を保存すると、Web版は「次の領収書を読み取る」、Desktop版は「次の領収書を入力」から続けられます。Desktop版のAI入力はテキストのみです。" },
     { title: "仕訳の検索と修正", image: jajournal,
       text: "取引先、摘要、科目名で検索できます。#タグ や ^リンク を押して絞り込み、「未確定」で対象を確認して確定します。仕訳を複製すると添付ファイルは外れます。" },
     { title: "定期仕訳", image: jamonthly,

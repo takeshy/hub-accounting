@@ -37,13 +37,19 @@ export function toDiagnostic(error: LedgerError): Diagnostic {
 export function formatLedgerErrorMessage(error: LedgerError): string {
   if (error.messageKey === "error.balanceAssertion" && error.messageArgs) {
     const [account, date, expected, currency, actual] = error.messageArgs;
+    const displayAmount = (value: string | number) => {
+      const [integer, fraction] = String(value).split(".");
+      if (!/^-?\d+$/.test(integer)) return String(value);
+      const sign = integer.startsWith("-") ? "-" : "";
+      return sign + BigInt(integer.replace(/^-/, "")).toLocaleString("en-US") + (fraction ? "." + fraction : "");
+    };
     return tFormat(
       "error.balanceAssertion",
       tAccount(String(account)),
       String(date),
-      Number(expected).toLocaleString(),
+      displayAmount(expected),
       String(currency),
-      Number(actual).toLocaleString()
+      displayAmount(actual)
     );
   }
   if (error.messageKey) {

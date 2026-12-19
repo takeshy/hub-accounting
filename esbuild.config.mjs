@@ -1,10 +1,13 @@
 import esbuild from "esbuild";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 
 const prod = process.argv[2] === "production";
+const licenses = await Promise.all(["big.js/LICENCE.md", "fflate/LICENSE", "onto-ts/LICENSE", "onto-ts/NOTICE"]
+  .map(async path => path + "\n" + (await readFile(new URL("./node_modules/" + path, import.meta.url), "utf8")).trim()));
 const common = {
+  footer: { js: `/*!\n${licenses.join("\n\n")}\n*/` },
   entryPoints: ["src/main.ts"],
   bundle: true,
   platform: "browser",
@@ -25,11 +28,13 @@ if (!prod) {
   await mkdir(".build", { recursive: true });
   await esbuild.build({ ...common, define: { __KIOKUFLOW_DESKTOP__: "false" }, outfile: "main.js" });
   await esbuild.build({ ...common, define: { __KIOKUFLOW_DESKTOP__: "true" }, outfile: ".build/main.kiokuflow-desktop.js" });
-  const diff = spawnSync("diff", ["-u", "--label", "a/main.js", "--label", "b/main.js", "main.js", ".build/main.kiokuflow-desktop.js"], { encoding: "utf8" });
-  if (diff.status !== 1 || !diff.stdout.startsWith("--- a/main.js\n+++ b/main.js\n")) {
+  const diff = spawnSync("git", ["diff", "--no-index", "--no-ext-diff", "--no-color", "--no-prefix", "--", "main.js", ".build/main.kiokuflow-desktop.js"], { encoding: "utf8" });
+  // The host accepts a unified patch for main.js. Git also works on Windows without GNU diff.
+  const patch = diff.stdout?.replace(/^[\s\S]*?(?=^@@ )/m, "--- a/main.js\n+++ b/main.js\n");
+  if (diff.status !== 1 || !patch?.startsWith("--- a/main.js\n+++ b/main.js\n@@ ")) {
     throw new Error(diff.stderr || "Could not generate the KiokuFlow Desktop host patch.");
   }
   await mkdir("patches", { recursive: true });
-  await writeFile("patches/kiokuflow-desktop.patch", diff.stdout);
+  await writeFile("patches/kiokuflow-desktop.patch", patch);
   await rm(".build", { recursive: true, force: true });
 }

@@ -1,6 +1,8 @@
 declare const __KIOKUFLOW_DESKTOP__: boolean;
 
 interface DesktopWorkspaceFiles {
+  delete?(path: string): Promise<void>;
+  writeChunks?(path: string, previous: string, chunks: AsyncIterable<Uint8Array>): Promise<void>;
   rename?(oldPath: string, newPath: string): Promise<void>;
   inventory(): Promise<Array<{ path: string; binary: boolean }>>;
   read(path: string): Promise<string>;
@@ -39,7 +41,18 @@ export function adaptPluginAPI<T>(input: T): T {
         await files.create(name, content);
         return { id: name, name };
       },
+      // An empty previous checksum requires a new file. This avoids repeatedly
+      // hashing the entire Desktop workspace during a multi-file installation.
+      createTextIfAbsent: files.writeChunks && (async (name: string, text: string) => {
+        async function* chunks() {
+          const data = new TextEncoder().encode(text);
+          for (let start = 0; start < data.length; start += 65536) yield data.subarray(start, start + 65536);
+        }
+        await files.writeChunks!(name, "", chunks());
+        return { id: name, name };
+      }),
       async updateFile(path: string, content: string | ArrayBuffer) { await files.update(path, content); },
+      deleteFile: files.delete?.bind(files),
       moveFile: files.rename && (async (id: string, from: string, to: string) => {
         const inventory = await files.inventory();
         if (id !== from || !inventory.some(f => f.path === from) || inventory.some(f => f.path === to)) {

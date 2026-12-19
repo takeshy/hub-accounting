@@ -2,7 +2,8 @@
  * Google Sheets export — generates spreadsheet data for all reports.
  */
 
-import { LedgerData, TaxCategory, Posting } from "../types";
+import { LedgerData, Posting } from "../types";
+import { decimalAmount } from "./amount";
 import { autoBalance, getAccountType } from "./ledger";
 import { generateBalanceSheet, generateIncomeStatement, generateTrialBalance } from "./reports";
 import { generateConsumptionTaxReport } from "./tax";
@@ -10,6 +11,13 @@ import { taxLabel, translateAccount, splitAccount } from "./account-utils";
 
 type CellValue = string | number;
 type Row = CellValue[];
+
+// Keep ordinary cells numeric and transmit exact decimals as text if a number would lose digits.
+function journalAmount(p?: Posting): CellValue {
+  if (!p) return "";
+  const value = decimalAmount(p).abs();
+  return p.exactAmount ? value.toFixed() : value.toNumber();
+}
 
 /** Generate journal sheet data */
 function journalSheet(
@@ -38,8 +46,9 @@ function journalSheet(
     const debits: Posting[] = [];
     const credits: Posting[] = [];
     for (const p of postings) {
-      if (p.amount! > 0) debits.push(p);
-      else if (p.amount! < 0) credits.push(p);
+      const amount = decimalAmount(p);
+      if (amount.gt(0)) debits.push(p);
+      else if (amount.lt(0)) credits.push(p);
     }
 
     const narration = txn.payee ? `${txn.payee} ${txn.narration}` : txn.narration;
@@ -58,11 +67,11 @@ function journalSheet(
         dMain,
         dSub,
         d ? taxLabel(d.taxCategory, dAccType) : "",
-        d ? Math.abs(d.amount!) : "",
+        journalAmount(d),
         cMain,
         cSub,
         c ? taxLabel(c.taxCategory, cAccType) : "",
-        c ? Math.abs(c.amount!) : "",
+        journalAmount(c),
         i === 0 ? narration : "",
       ]);
     }

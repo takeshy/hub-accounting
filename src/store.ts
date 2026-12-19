@@ -5,8 +5,7 @@
 
 import * as React from "react";
 import { parse } from "./core/parser";
-import { format } from "./core/formatter";
-import { refreshErrors } from "./core/ledger";
+import { readLedger, writeLedger } from "./core/document";
 import { t, tFormat } from "./i18n";
 import { LedgerData, ReportType, AccountingSettings, DEFAULT_SETTINGS, JournalTemplate } from "./types";
 
@@ -79,6 +78,8 @@ export interface LedgerFiles extends LedgerDrive {
   createFile(name: string, content: string | ArrayBuffer): Promise<{ id: string; name: string }>;
   listFiles(folder?: string): Promise<Array<{ id: string; name: string; mimeType?: string }>>;
   moveFile?(id: string, from: string, to: string): Promise<{ id: string }>;
+  deleteFile?(id: string): Promise<void>;
+  createTextIfAbsent?(name: string, text: string): Promise<{ id: string; name: string }>;
   rebuildTree?(): Promise<void>;
   searchFiles?(query: string): Promise<Array<{ id: string; name: string; mimeType?: string }>>;
 }
@@ -103,18 +104,18 @@ export async function createLedgerFile(drive: LedgerFiles, path: string, text: s
 }
 
 let selection = 0;
-let sourceText = "";
+let source: ReturnType<typeof readLedger> | undefined;
 let activeDrive: LedgerDrive | null = null;
 
 export function closeLedger(): void {
   ++selection;
   activeDrive = null;
-  sourceText = "";
+  source = undefined;
   setState({ ledger: null, fileId: null, fileName: "", loading: false, editingTxnId: null, copyTxnId: null, pendingOnly: false, receiptPath: undefined });
 }
 
 export async function openLedger(drive: LedgerDrive, id: string, name: string, content?: string): Promise<void> {
-  if (activeDrive === drive && state.fileId === id && state.ledger && content === sourceText) return;
+  if (activeDrive === drive && state.fileId === id && state.ledger && content !== undefined && content === source?.text) return;
   const request = ++selection;
   const changed = state.fileId !== id || activeDrive !== drive;
   const previous = changed ? null : state.ledger;
@@ -124,13 +125,14 @@ export async function openLedger(drive: LedgerDrive, id: string, name: string, c
   try {
     const text = content ?? await drive.readFile(id);
     if (request !== selection) return;
-    const ledger = previous && text === sourceText ? previous : refreshErrors(parse(text));
-    sourceText = text;
+    if (!previous || source?.text !== text) source = readLedger(text);
+    const ledger = source.ledger;
     activeDrive = drive;
     setState({ ledger, loading: false });
   } catch (error) {
     if (request !== selection) return;
     activeDrive = null;
+    source = undefined;
     setState({ ledger: null, loading: false });
     throw error;
   }
@@ -151,23 +153,34 @@ export function showError(error: unknown): void {
 }
 
 export function assertReadable(ledger: LedgerData | null): void {
-  const unsupported = ledger?.errors.find((error) => error.line !== undefined);
+  const issues = ledger?.errors.filter(error => error.line !== undefined) ?? [];
+  const unsupported = issues.find(error => error.severity === "error") ?? issues[0];
   if (unsupported?.line !== undefined) throw new Error(tFormat("file.parseError", unsupported.line) + " " + unsupported.message);
 }
 
 export async function saveLedger(previous: LedgerData, updated: LedgerData): Promise<void> {
   const { fileId, ledger, settings } = state;
   const drive = activeDrive;
-  if (!drive || !fileId || ledger !== previous || state.saving || state.loading) throw new Error(t("file.changed"));
-  assertReadable(ledger);
-  const original = sourceText;
-  const text = format(updated, settings.decimalPlaces);
+  const original = source;
+  if (!drive || !fileId || original?.ledger !== previous || ledger !== previous || state.saving || state.loading) {
+    throw new Error(t("file.changed"));
+  }
+  // Standalone unknown directives stay in the gaps between parsed entries.
+  // Refuse malformed postings and files with no recognized ledger content.
+  if (!ledger.directives.length || ledger.errors.some(e => e.line !== undefined && e.severity === "error")) assertReadable(ledger);
+  const text = writeLedger(original, updated, settings.decimalPlaces);
+  const spans: typeof original.spans = [];
+  const parsed = parse(text, spans);
+  if (parsed.directives.length !== updated.directives.length || parsed.errors.some(e => e.severity === "error")) {
+    throw new Error(t("file.additionalSyntax"));
+  }
   setState({ saving: true });
   try {
-    if (await drive.readFile(fileId) !== original) throw new Error(t("file.changed"));
+    if (await drive.readFile(fileId) !== original.text || source !== original || state.loading) throw new Error(t("file.changed"));
     await drive.updateFile(fileId, text);
     if (state.fileId === fileId && state.ledger === previous) {
-      sourceText = text;
+      // Keep the form and report transaction IDs stable across local saves.
+      source = { text, spans, ledger: updated };
       setState({ ledger: updated });
     }
   } finally {
