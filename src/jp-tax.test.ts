@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { zipSync, strToU8 } from "fflate";
 import { ontologyDocument } from "onto-ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { JP_TAX_PREFIX } from "./core/rule-entry";
+import { JP_TAX_PREFIX, taxTopics, taxNotePaths, type TaxSubject } from "./core/rule-entry";
 import { taxInstaller, type JpTaxInstallation } from "./jp-tax";
 import type { RuleHost } from "./ontology";
 
@@ -200,4 +200,45 @@ it.each([
   await installer.update();
   expect(installer.snapshot().error).toBe(true);
   expect(workspace.size).toBe(0);
+});
+
+
+it("installs four decision notes with their shared source index and rejects missing topics", async () => {
+  const note = taxNotePaths.Asset;
+  const source = "Knowledge/jp-tax-okf/sources/rule.md";
+  function rule(subject: TaxSubject) {
+    return ontologyDocument({
+      format: "onto-schema/1",
+      prefix: JP_TAX_PREFIX,
+      sources: { rule: { title: "例", resource: source } },
+      properties: { yen: { type: "integer", functional: true } },
+      concepts: {
+        [subject]: { properties: ["yen"] },
+        Example: { subClassOf: [subject], equivalentTo: [subject, { op: "dataSome", property: "yen", range: { gt: 0 } }], sources: ["rule"] },
+      },
+    });
+  }
+  const definition = rule("Asset");
+  const original: Record<string, string> = {
+    ...Object.fromEntries(taxTopics.map(subject => [taxNotePaths[subject], rule(subject)])),
+    "Knowledge/jp-tax-okf/concepts/index.md": "concepts",
+    "Knowledge/jp-tax-okf/computations/index.md": "computations",
+    "Knowledge/jp-tax-okf/references/data/taiyo-nensu.json": "[]",
+    "Knowledge/jp-tax-okf/references/data/teigaku-shokyakuritsu.json": "[]",
+    "Knowledge/jp-tax-okf/sources/index.md": "[出典](rule.md)\n[補足](guide.md)",
+    "Knowledge/jp-tax-okf/sources/guide.md": "判定外の参考資料",
+    [source]: "出典\n", "Knowledge/jp-tax-okf/log.md": "log",
+    "Knowledge/jp-tax-okf/LICENSE": "CC", "Knowledge/jp-tax-okf/index.md": "index",
+  };
+
+  const { installer, files, asset } = fixture();
+  asset.mockResolvedValue(release(original));
+  await installer.update();
+  expect(installer.snapshot().error).toBeFalsy();
+  for (const topic of taxTopics) expect(files.has(taxNotePaths[topic])).toBe(true);
+  delete original[note];
+  asset.mockResolvedValue(release(original, "1.0.1"));
+  await installer.update();
+  expect(installer.snapshot().error).toBe(true);
+  expect(files.get(note)).toBe(definition);
 });

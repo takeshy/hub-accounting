@@ -156,6 +156,15 @@ export function validate(ledger: LedgerData): LedgerError[] {
           severity: "warning",
         });
       }
+      if (account && txn.date < account.openDate) {
+        errors.push({
+          messageKey: "error.beforeOpen",
+          messageArgs: [p.account, account.openDate, txn.date],
+          transactionId: txn.id,
+          message: `Account "${p.account}" opens on ${account.openDate} but was used on ${txn.date}`,
+          severity: "error",
+        });
+      }
       const closeDate = account?.closeDate;
       if (closeDate && txn.date > closeDate) {
         errors.push({
@@ -353,9 +362,9 @@ export function processPadDirectives(ledger: LedgerData): LedgerData {
 }
 
 /** Japan sole proprietor account definitions (青色申告決算書準拠) */
-function japanSoleProprietorAccounts(today: string, cur: string): Account[] {
+function japanSoleProprietorAccounts(openDate: string, cur: string): Account[] {
   const a = (name: string, type: AccountType): Account => ({
-    name, type, openDate: today, currencies: [cur],
+    name, type, openDate, currencies: [cur],
   });
   return [
     // 資産
@@ -397,26 +406,47 @@ function japanSoleProprietorAccounts(today: string, cur: string): Account[] {
   ];
 }
 
-/** Create an empty ledger */
-export function createEmptyLedger(defaultCurrency: string, template: LedgerTemplate = "default", today = localDate()): LedgerData {
+// A comment keeps the file compatible with Beancount, even if accounts are renamed.
+const householdMarker = "; accounting-book: household";
 
+export function isHousehold(ledger: LedgerData) {
+  return ledger.directives.some(d => d.type === "comment" && d.text.trim() === householdMarker);
+}
+
+export function bookHeader(currency: string, household: boolean): Directive[] {
+  const header: Directive[] = [{ type: "option", key: "operating_currency", value: currency }];
+  if (household) header.push({ type: "comment", text: householdMarker });
+  return header;
+}
+
+/** Create an empty ledger */
+export function createEmptyLedger(defaultCurrency: string, template: LedgerTemplate = "default", openDate = localDate().slice(0, 4) + "-01-01"): LedgerData {
   const defaultAccounts: Account[] = template === "japan_sole_proprietor"
-    ? japanSoleProprietorAccounts(today, defaultCurrency)
+    ? japanSoleProprietorAccounts(openDate, defaultCurrency)
     : [
-    { name: "Assets:Bank", type: "Assets", openDate: today, currencies: [defaultCurrency] },
-    { name: "Assets:Cash", type: "Assets", openDate: today, currencies: [defaultCurrency] },
-    { name: "Liabilities:CreditCard", type: "Liabilities", openDate: today, currencies: [defaultCurrency] },
-    { name: "Income:Salary", type: "Income", openDate: today, currencies: [defaultCurrency] },
-    { name: "Expenses:Food", type: "Expenses", openDate: today, currencies: [defaultCurrency] },
-    { name: "Expenses:Transport", type: "Expenses", openDate: today, currencies: [defaultCurrency] },
-    { name: "Expenses:Housing", type: "Expenses", openDate: today, currencies: [defaultCurrency] },
-    { name: "Expenses:Utilities", type: "Expenses", openDate: today, currencies: [defaultCurrency] },
-    { name: "Expenses:Other", type: "Expenses", openDate: today, currencies: [defaultCurrency] },
-    { name: "Equity:Opening-Balances", type: "Equity", openDate: today, currencies: [defaultCurrency] },
+    { name: "Assets:Bank", type: "Assets", openDate, currencies: [defaultCurrency] },
+    { name: "Assets:Cash", type: "Assets", openDate, currencies: [defaultCurrency] },
+    { name: "Liabilities:CreditCard", type: "Liabilities", openDate, currencies: [defaultCurrency] },
+    { name: "Income:Salary", type: "Income", openDate, currencies: [defaultCurrency] },
+    { name: "Expenses:Food", type: "Expenses", openDate, currencies: [defaultCurrency] },
+    { name: "Expenses:Transport", type: "Expenses", openDate, currencies: [defaultCurrency] },
+    { name: "Expenses:Housing", type: "Expenses", openDate, currencies: [defaultCurrency] },
+    { name: "Expenses:Utilities", type: "Expenses", openDate, currencies: [defaultCurrency] },
+    { name: "Expenses:Other", type: "Expenses", openDate, currencies: [defaultCurrency] },
+    { name: "Equity:Opening-Balances", type: "Equity", openDate, currencies: [defaultCurrency] },
   ];
 
+  if (template === "household") {
+    for (const name of [
+      "Assets:ElectronicMoney", "Income:OtherIncome", "Expenses:Communication", "Expenses:DailyGoods",
+      "Expenses:Medical", "Expenses:Education", "Expenses:Clothing", "Expenses:Leisure",
+      "Expenses:PersonalInsurance", "Equity:BusinessTransfer",
+    ]) {
+      defaultAccounts.push({ name, type: getAccountType(name)!, openDate, currencies: [defaultCurrency] });
+    }
+  }
   const directives: Directive[] = [
-    { type: "option", key: "operating_currency", value: defaultCurrency },
+    ...bookHeader(defaultCurrency, template === "household"),
     ...defaultAccounts.map(
       (a): Directive => ({
         type: "open",

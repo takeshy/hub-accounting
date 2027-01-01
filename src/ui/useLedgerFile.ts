@@ -1,9 +1,29 @@
 import * as React from "react";
 import { parse } from "../core/parser";
-import { refreshErrors } from "../core/ledger";
-import { tFormat } from "../i18n";
-import { findFile, type LedgerFiles } from "../store";
+import { isHousehold, refreshErrors } from "../core/ledger";
+import { t, tFormat } from "../i18n";
+import { findFile, useBook, type LedgerFiles } from "../store";
 import type { LedgerData } from "../types";
+import { periodSource, type Period } from "../core/period-comparison";
+
+interface Result {
+  path: string;
+  ledger?: LedgerData;
+  error?: string;
+}
+
+/** Pick an adjacent year without switching the active ledger or its entry target. */
+export function usePeriodLedger(period?: Period): Result {
+  const { ledger, drive, fileName: path, settings } = useBook();
+  const source = period ? periodSource(path, ledger, period, settings.fiscalYearStartMonth) : path;
+  const result = useLedgerFile(drive, source === path ? "" : source);
+  if (source === path) return { path, ledger };
+  if (!result?.ledger) return { path: source, error: result?.error };
+  if (isHousehold(ledger) !== isHousehold(result.ledger)) return { path: source, error: t("compare.bookMismatch") };
+  const unit = result.ledger.options.operating_currency;
+  if (unit && unit !== settings.defaultCurrency) return { path: source, error: t("report.currencyMismatch") };
+  return result;
+}
 
 /** Read another year or a dashboard ledger without changing the active save target. */
 export function useLedgerFile(drive: LedgerFiles, path: string, revision = 0) {

@@ -10,7 +10,7 @@ import {
   toDiagnostic,
   formatLedgerErrorMessage,
 } from "./diagnostics";
-import { createEmptyLedger, addTransaction } from "./ledger";
+import { createEmptyLedger } from "./ledger";
 import { LedgerData, LedgerError } from "../types";
 import { setLanguage } from "../i18n";
 

@@ -1,6 +1,6 @@
 {
   "name": "hub-accounting",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Double-entry bookkeeping plugin for KiokuFlow - Beancount-compatible plain-text accounting",
   "main": "main.js",
   "scripts": {
@@ -36,6 +36,8 @@
   "dependencies": {
     "big.js": "^7.0.1",
     "fflate": "^0.8.4",
-    "onto-ts": "^0.2.4"
+    "obsidian-ontology-form": "file:vendor/obsidian-ontology-form-0.10.1.tgz",
+    "onto-ts": "1.2.0",
+    "preact": "10.29.8"
   }
 }

@@ -3,15 +3,20 @@
  */
 
 import * as React from "react";
-import { t, tAccount } from "../i18n";
+import { t, tAccount, tFormat } from "../i18n";
 import { displayDate, useStore, setState, useSelectedLedger, LedgerFiles, StoreState, showError, saveLedger, findFile } from "../store";
 import { useLanguage } from "./useLanguage";
 import { ReportType, LedgerData, AccountBalance, Transaction } from "../types";
 import { getTxnMeta } from "../core/metadata";
 import { Comparison } from "./Comparison";
+import { TagReport } from "./TagReport";
 import { matchesMarker, monthRange } from "../core/workflows";
-import { removeTransaction, updateTransaction } from "../core/ledger";
 import { formatLedgerAmount } from "../core/formatter";
+import { normalizeMarker } from "../core/tags";
+import { postingTag } from "../core/posting-tags";
+import { isHousehold, updateTransaction } from "../core/ledger";
+import { DeleteTransaction } from "./DeleteTransaction";
+import { householdPath, mirrorId, readSplit } from "../core/shared-expense";
 import { formatNum, currencyLabel, localDate } from "../format";
 
 import {
@@ -28,6 +33,8 @@ import {
 import { generateConsumptionTaxReport, ConsumptionTaxReport } from "../core/tax";
 import { getFiscalYear, ledgerFiscalYear, getFiscalYearRange } from "../core/fiscal";
 import { DashboardView } from "./DashboardView";
+import { HouseholdOverview } from "./HouseholdOverview";
+import { householdPeriod } from "../core/household-dashboard";
 import { Icon } from "./Icon";
 import { HoverTooltip } from "./HoverTooltip";
 
@@ -72,16 +79,19 @@ export function MainView(props: MainViewProps) {
 
   const { pendingOnly } = store;
   const transactions = activeReport === "journal" ? filteredJournal(store, ledger) : [];
-  const currency = settings.defaultCurrency;
+  const currency = ledger.options.operating_currency || settings.defaultCurrency;
   const today = localDate();
+  const home = isHousehold(ledger);
+  const overview = home && activeReport === "dashboard";
 
   const fiscalYear = ledgerFiscalYear(store.fileName, ledger, settings.fiscalYearStartMonth);
   const tabs: { key: ReportType; label: string }[] = [
-    { key: "dashboard", label: t("report.dashboard") },
+    { key: "dashboard", label: t(home ? "home.dashboard" : "report.dashboard") },
     { key: "journal", label: t("report.journal") },
-    { key: "balance_sheet", label: t("report.balanceSheet") },
-    { key: "income_statement", label: t("report.incomeStatement") },
-    { key: "comparison", label: t("report.comparison") },
+    { key: "tags", label: t("report.tags") },
+    { key: "balance_sheet", label: t(home ? "home.assets" : "report.balanceSheet") },
+    { key: "income_statement", label: t(home ? "home.statement" : "report.incomeStatement") },
+    { key: "comparison", label: t(home ? "compare.report" : "report.comparison") },
     { key: "trial_balance", label: t("report.trialBalance") },
     { key: "consumption_tax", label: t("report.consumptionTax") },
     { key: "general_ledger", label: t("report.generalLedger") },
@@ -96,16 +106,24 @@ export function MainView(props: MainViewProps) {
     ["lastYear", getFiscalYearRange(year - 1, settings.fiscalYearStartMonth)],
   ] as const;
   const fy = getFiscalYearRange(fiscalYear, settings.fiscalYearStartMonth);
-  const fiscalPeriod = activeReport === "dashboard" || activeReport === "general_ledger";
+  const monthly = home && (overview || activeReport === "tags" || activeReport === "income_statement");
+  const period = monthly ? householdPeriod(ledger, fy, today) : fy;
+  const usePeriod = monthly || activeReport === "dashboard" || activeReport === "general_ledger" || activeReport === "tags";
   const asOf = activeReport === "balance_sheet" || activeReport === "trial_balance";
   const journal = activeReport === "journal";
-  const dateFrom = filterDateFrom || (fiscalPeriod ? fy.start : "1970-01-01");
-  const dateTo = filterDateTo || (fiscalPeriod ? fy.end : today);
+  const dateFrom = filterDateFrom || (usePeriod ? period.start : "1970-01-01");
+  const dateTo = filterDateTo || (usePeriod ? period.end : today);
+  const advanced = home ? tabs.filter(tab =>
+    ["trial_balance", "consumption_tax", "general_ledger", "subsidiary_ledger"].includes(tab.key)) : [];
+  const goToMonth = (offset: number) => {
+    const range = monthRange(dateFrom.slice(0, 7), offset);
+    setState({ filterDateFrom: range.start, filterDateTo: range.end });
+  };
 
   return (
     <div className="accounting-main" lang={lang}>
       <nav className="accounting-tabs" aria-label={t("report.select")}>
-        {tabs.map((tab) => (
+        {tabs.filter(tab => !advanced.includes(tab)).map((tab) => (
           <button
             key={tab.key}
             className="accounting-tab"
@@ -115,8 +133,15 @@ export function MainView(props: MainViewProps) {
             {tab.label}
           </button>
         ))}
+        {home && <select className="accounting-other-reports" aria-label={t("home.more")}
+          value={advanced.some(tab => tab.key === activeReport) ? activeReport : ""}
+          onChange={e => setState({ activeReport: e.currentTarget.value as ReportType })}>
+          <option value="" disabled>{t("home.more")}</option>
+          {advanced.map(tab => <option key={tab.key} value={tab.key}>{tab.label}</option>)}
+        </select>}
       </nav>
       <div className="accounting-toolbar">
+        {home && <span className="accounting-book-label">{t("book.household")}</span>}
         <h3>{tabs.find(tab => tab.key === activeReport)?.label}</h3>
         <select
           className="accounting-report-picker"
@@ -130,7 +155,7 @@ export function MainView(props: MainViewProps) {
           <Icon name="calendar" />
           {!asOf && (
             <>
-              <DateFilter label={t("filter.from")} value={filterDateFrom} fallback={fiscalPeriod ? fy.start : ""}
+              <DateFilter label={t("filter.from")} value={filterDateFrom} fallback={usePeriod ? period.start : ""}
                 onChange={filterDateFrom => setState({ filterDateFrom })} />
               <span>–</span>
             </>
@@ -146,8 +171,14 @@ export function MainView(props: MainViewProps) {
         </div>}
       </div>
       {activeReport !== "comparison" && <div className="accounting-filters accounting-presets">
+        {overview && dateFrom.slice(0, 7) === dateTo.slice(0, 7) && <div className="accounting-month-step">
+          {[-1, 1].map(offset => <button key={offset} className="accounting-btn accounting-btn-sm"
+            aria-label={t(offset === -1 ? "home.previous" : "home.next")}
+            onClick={() => goToMonth(offset)}><Icon name="right" size={15} /></button>)}
+        </div>}
         {presets.map(([key, range]) => <button className="accounting-btn accounting-btn-sm" key={key}
-          aria-pressed={filterDateTo === range.end && (asOf || filterDateFrom === range.start)}
+          aria-pressed={monthly ? dateFrom === range.start && dateTo === range.end :
+            filterDateTo === range.end && (asOf || filterDateFrom === range.start)}
           onClick={() => setState({ filterDateFrom: asOf ? "" : range.start, filterDateTo: range.end })}>
           {t("period." + key)}
         </button>)}
@@ -172,10 +203,12 @@ export function MainView(props: MainViewProps) {
       )}
 
       <div className="accounting-report-content">
-        {activeReport === "comparison" && <Comparison key={store.fileId} drive={props.api.drive} ledger={ledger} initialMonth={(filterDateTo || (today >= fy.start && today <= fy.end ? today : fy.end)).slice(0, 7)} />}
-        {activeReport === "dashboard" && (
+        {activeReport === "comparison" && <Comparison key={store.fileId} initialMonth={(filterDateTo || (home ? period.end : "") || (today >= fy.start && today <= fy.end ? today : fy.end)).slice(0, 7)} />}
+        {overview && <HouseholdOverview from={dateFrom} to={dateTo} />}
+        {activeReport === "tags" && <TagReport from={dateFrom} to={dateTo} />}
+        {activeReport === "dashboard" && !home && (
           <DashboardView ledger={ledger} dateFrom={dateFrom} dateTo={dateTo}
-            currency={currency} decimals={settings.decimalPlaces} />
+            currency={currency} decimals={settings.decimalPlaces} dateFormat={settings.dateFormat} />
         )}
         {activeReport === "journal" && <JournalView api={props.api} ledger={ledger} transactions={transactions} />}
         {activeReport === "balance_sheet" && (
@@ -186,6 +219,7 @@ export function MainView(props: MainViewProps) {
         )}
         {activeReport === "income_statement" && (
           <IncomeStatementView
+            household={home}
             report={generateIncomeStatement(
               ledger,
               dateFrom,
@@ -251,6 +285,13 @@ function DateFilter({ label, value, fallback, onChange }: {
   );
 }
 
+function splitSummary(txn: Transaction) {
+  if (mirrorId(txn)) return t("split.mirror");
+  const split = readSplit(txn);
+  return split ? [tFormat("split.summary", split.percent, split.total), split.basis, split.household]
+    .filter(Boolean).join(" · ") : "";
+}
+
 /** Journal (transaction list) view */
 function filteredJournal(store: StoreState, ledger: LedgerData) {
   const { filterDateFrom, filterDateTo, filterQuery, filterAccount } = store;
@@ -265,13 +306,14 @@ function filteredJournal(store: StoreState, ledger: LedgerData) {
     txns = txns.filter((t) => t.date <= filterDateTo);
   }
   if (filterQuery) {
-    const q = filterQuery.trim().toLowerCase();
+    const q = normalizeMarker(filterQuery.trim()).toLowerCase();
     txns = txns.filter(
       (t) =>
         matchesMarker(t, q) || t.narration.toLowerCase().includes(q) ||
         (t.payee && t.payee.toLowerCase().includes(q)) ||
         getTxnMeta(t.metadata, "note").toLowerCase().includes(q) ||
         getTxnMeta(t.metadata, "document").toLowerCase().includes(q) ||
+        splitSummary(t).toLowerCase().includes(q) ||
         t.postings.some((p) => p.account.toLowerCase().includes(q) || tAccount(p.account).toLowerCase().includes(q))
     );
   }
@@ -295,10 +337,9 @@ function JournalView({ api, ledger, transactions }: { api: PluginAPI; ledger: Le
   // Sort by date descending
   txns.sort((a, b) => b.date.localeCompare(a.date));
 
-  async function handleDelete(id: string) {
-    if (!confirm(t("delete") + "?")) return;
-    const newLedger = removeTransaction(ledger, id);
-    await saveLedger(ledger, newLedger);
+  async function complete(txn: Transaction) {
+    const after = { ...txn, flag: "*" as const };
+    await saveLedger(ledger, updateTransaction(ledger, txn.id, { flag: "*" }), householdPath(txn) ? { before: txn, after } : undefined);
   }
 
   return (
@@ -311,6 +352,8 @@ function JournalView({ api, ledger, transactions }: { api: PluginAPI; ledger: Le
       {txns.map((txn) => {
         const note = getTxnMeta(txn.metadata, "note");
         const document = getTxnMeta(txn.metadata, "document");
+        const summary = splitSummary(txn);
+        const readOnly = txn.generatedPad || !!mirrorId(txn);
         return (
         <div key={txn.id} className={`accounting-txn-card ${txn.flag === "!" ? "accounting-txn-pending" : ""}`}>
           <div className="accounting-txn-header">
@@ -322,28 +365,21 @@ function JournalView({ api, ledger, transactions }: { api: PluginAPI; ledger: Le
             </span>
             {txn.payee && <span className="accounting-txn-payee">{txn.payee}</span>}
             <span className="accounting-txn-narration">{txn.narration}</span>
-            {txn.flag === "!" && !txn.generatedPad && <button className="accounting-btn accounting-btn-sm"
-              onClick={() => void saveLedger(ledger, updateTransaction(ledger, txn.id, { flag: "*" })).catch(showError)}>
+            {txn.flag === "!" && !readOnly && <button className="accounting-btn accounting-btn-sm"
+              onClick={() => void complete(txn).catch(showError)}>
               {t("txn.confirm")}
             </button>}
             <button className="accounting-icon-btn" aria-label={t("txn.copy")} title={t("txn.copy")}
-              disabled={txn.generatedPad} onClick={() => setState({ copyTxnId: txn.id })}><Icon name="copy" /></button>
+              disabled={readOnly} onClick={() => setState({ copyTxnId: txn.id })}><Icon name="copy" /></button>
             <button
               className="accounting-icon-btn" aria-label={t("edit")}
-              disabled={txn.generatedPad}
+              disabled={readOnly}
               onClick={() => setState({ editingTxnId: txn.id })}
               title={t("edit")}
             >
               <Icon name="edit" />
             </button>
-            <button
-              className="accounting-icon-btn accounting-btn-danger" aria-label={t("delete")}
-              disabled={txn.generatedPad}
-              onClick={() => void handleDelete(txn.id).catch(showError)}
-              title={t("delete")}
-            >
-              <Icon name="delete" />
-            </button>
+            <DeleteTransaction txn={txn} />
           </div>
           <div className="accounting-txn-postings">
             {txn.postings.map((p, i) => (
@@ -351,6 +387,9 @@ function JournalView({ api, ledger, transactions }: { api: PluginAPI; ledger: Le
                 <HoverTooltip ledger={ledger} type="account" name={p.account}>
                   <span className="accounting-posting-account">{tAccount(p.account)}</span>
                 </HoverTooltip>
+                {postingTag(p) && <button className="accounting-tag" onClick={() => setState({ filterQuery: "#" + postingTag(p) })}>
+                  #{postingTag(p)}
+                </button>}
                 <span className={`accounting-posting-amount ${(p.amount || 0) < 0 ? "accounting-negative" : ""}`}>
                   {formatLedgerAmount(p, settings.decimalPlaces)}{" "}
                   <HoverTooltip ledger={ledger} type="currency" name={p.currency}>
@@ -371,8 +410,9 @@ function JournalView({ api, ledger, transactions }: { api: PluginAPI; ledger: Le
               {txn.links.map(link => <button key={"^" + link} className="accounting-tag" onClick={() => setState({ filterQuery: "^" + link })}>^{link}</button>)}
             </div>
           )}
-          {(note || document) && (
+          {(note || document || summary) && (
             <div className="accounting-txn-metadata">
+              {summary && <div className="accounting-txn-meta-line">{summary}</div>}
               {note && <div className="accounting-txn-meta-line">{t("txn.note")}: {note}</div>}
               {document && <div className="accounting-txn-meta-line">{t("txn.document")}: <button className="accounting-link accounting-document"
                 onClick={() => void openDocument(document).catch(showError)}>{document}</button></div>}
@@ -420,11 +460,13 @@ export function BalanceSheetView({ report, decimals }: { report: BalanceSheetRep
 }
 
 /** Income statement view */
-export function IncomeStatementView({ report, decimals }: { report: IncomeStatementReport; decimals: number }) {
+export function IncomeStatementView({ report, decimals, household }: {
+  report: IncomeStatementReport; decimals: number; household?: boolean;
+}) {
   return (
     <div className="accounting-report">
       <div className="accounting-report-section">
-        <h4>{t("account.income")}</h4>
+        <h4>{t(household ? "household.income" : "account.income")}</h4>
         <AccountBalanceList balances={report.income} currencyCode={report.currency} decimals={decimals} negate />
         <div className="accounting-report-total">
           <strong>{t("report.total")}</strong>
@@ -433,7 +475,7 @@ export function IncomeStatementView({ report, decimals }: { report: IncomeStatem
       </div>
 
       <div className="accounting-report-section">
-        <h4>{t("account.expenses")}</h4>
+        <h4>{t(household ? "home.outflow" : "account.expenses")}</h4>
         <AccountBalanceList balances={report.expenses} currencyCode={report.currency} decimals={decimals} />
         <div className="accounting-report-total">
           <strong>{t("report.total")}</strong>
@@ -442,7 +484,7 @@ export function IncomeStatementView({ report, decimals }: { report: IncomeStatem
       </div>
 
       <div className="accounting-report-grand-total">
-        <strong>{t("report.netIncome")}</strong>
+        <strong>{t(household ? "home.balance" : "report.netIncome")}</strong>
         <strong className={report.netIncome < 0 ? "accounting-negative" : ""}>
           {formatNum(report.netIncome, decimals)} {currencyLabel(report.currency)}
         </strong>

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import process from "node:process";
 
 const prod = process.argv[2] === "production";
-const licenses = await Promise.all(["big.js/LICENCE.md", "fflate/LICENSE", "onto-ts/LICENSE", "onto-ts/NOTICE"]
+const licenses = await Promise.all(["obsidian-ontology-form/LICENSE", "preact/LICENSE", "big.js/LICENCE.md", "fflate/LICENSE", "onto-ts/LICENSE", "onto-ts/NOTICE"]
   .map(async path => path + "\n" + (await readFile(new URL("./node_modules/" + path, import.meta.url), "utf8")).trim()));
 const common = {
   footer: { js: `/*!\n${licenses.join("\n\n")}\n*/` },

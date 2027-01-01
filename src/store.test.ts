@@ -1,5 +1,9 @@
 import { expect, it, vi } from "vitest";
 import { addTransaction, removeTransaction, updateTransaction } from "./core/ledger";
+import { createFiscalLedger } from "./core/fiscal";
+import { format } from "./core/formatter";
+import { allocateExpense, householdCategory } from "./core/shared-expense";
+import { readLedger } from "./core/document";
 import { createLedgerFile, getState, openLedger, saveLedger } from "./store";
 
 // Persistence is shared by both React views and has no dependency on a mounted sidebar.
@@ -120,4 +124,49 @@ it("leaves the original ledger intact if a posting could not be parsed", async (
   const before = getState().ledger!;
   await expect(saveLedger(before, updateTransaction(before, before.transactions[0].id, { narration: "Edit" }))).rejects.toThrow();
   expect(drive.updateFile).not.toHaveBeenCalled();
+});
+
+async function splitFixture() {
+  const drive = memoryDrive();
+  const path = "accounting/household/2026.beancount";
+  const home = format(createFiscalLedger(path, 1, "JPY", "household"));
+  drive.files.set(path, home);
+  drive.files.set("A", format(createFiscalLedger("2026.beancount", 1, "JPY")));
+  await openLedger(drive, "A", "accounting/2026.beancount");
+  const before = getState().ledger!;
+  const after = allocateExpense({
+    date: "2026-03-17", flag: "*", narration: "Rent", postings: [], tags: [], links: [],
+  }, {
+    expense: "Expenses:Rent", total: "10000", percent: "30", basis: "", personal: false,
+    payment: "Assets:OrdinaryDeposit", household: path, category: householdCategory("Expenses:Rent"),
+  });
+  const next = addTransaction(before, after);
+  return { drive, path, home, before, next, save: () => saveLedger(before, next, { after }) };
+}
+
+it("adds and deletes a linked household share, keeping the business book selected", async () => {
+  const { drive, next, path, save } = await splitFixture();
+  const mirrors = () => readLedger(drive.files.get(path)!).ledger.transactions;
+  await save();
+  expect(mirrors()).toHaveLength(1);
+  expect(mirrors()[0].postings[0].amount).toBe(7000);
+  expect(getState().fileId).toBe("A");
+  const entry = next.transactions[0];
+  await saveLedger(next, removeTransaction(next, entry.id), { before: entry });
+  expect(mirrors()).toHaveLength(0);
+});
+
+it.each([false, true])("rolls back a failed split without overwriting concurrent work (concurrent=%s)", async concurrent => {
+  const { drive, path, home, before, save } = await splitFixture();
+  drive.updateFile.mockImplementation(async (id, text) => {
+    if (id === "A") {
+      if (concurrent) drive.files.set(path, "; edited elsewhere");
+      throw new Error("offline");
+    }
+    drive.files.set(id, text);
+  });
+  await expect(save()).rejects.toThrow(concurrent ? path : "offline");
+  expect(drive.files.get(path)).toBe(concurrent ? "; edited elsewhere" : home);
+  expect(getState().ledger).toBe(before);
+  expect(getState().saving).toBe(false);
 });

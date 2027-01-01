@@ -10,6 +10,21 @@ import { JournalTemplate, TemplatePosting, Transaction, Posting, LedgerData, Acc
 import { addTransaction, autoBalance, isBalanced } from "./ledger";
 import { t } from "../i18n";
 
+export function householdTemplates(): JournalTemplate[] {
+  return [
+    ["food", "Expenses:Food", "Assets:Cash"],
+    ["daily", "Expenses:DailyGoods", "Liabilities:CreditCard"],
+    ["housing", "Expenses:Housing", "Assets:Bank"],
+    ["salary", "Assets:Bank", "Income:Salary"],
+  ].map(([id, debit, credit]) => {
+    const name = t("household." + id);
+    return {
+      id: "household_" + id, name, description: name, narration: name,
+      postings: [{ account: debit, multiplier: 1 }, { account: credit, multiplier: null }],
+    };
+  });
+}
+
 /** Default templates for Japanese sole proprietor (個人事業主) */
 export function getDefaultTemplates(): JournalTemplate[] {
   return [

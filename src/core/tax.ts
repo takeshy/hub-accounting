@@ -29,10 +29,6 @@ export interface TaxCategorySummary {
   netAmount: number;
 }
 
-function emptySummary(): TaxCategorySummary {
-  return { totalAmount: 0, taxAmount: 0, netAmount: 0 };
-}
-
 /** Consumption tax report data */
 export interface ConsumptionTaxReport {
   dateFrom: string;

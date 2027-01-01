@@ -100,6 +100,7 @@ export interface ParsedRow {
   withdrawal: number;
   deposit: number;
   counterpartAccount: string;
+  foodTag?: string;
   enabled: boolean;
 }
 
@@ -269,7 +270,7 @@ export function rowToTransaction(
     flag: "*",
     narration: row.description || "-",
     postings,
-    tags: ["csv-import"],
+    tags: row.foodTag ? [row.foodTag, "csv-import"] : ["csv-import"],
     links: [],
   };
 }

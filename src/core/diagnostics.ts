@@ -35,6 +35,10 @@ export function toDiagnostic(error: LedgerError): Diagnostic {
 }
 
 export function formatLedgerErrorMessage(error: LedgerError): string {
+  if (error.messageKey === "error.beforeOpen" && error.messageArgs) {
+    const [account, opened, used] = error.messageArgs;
+    return tFormat(error.messageKey, tAccount(String(account)), opened, used);
+  }
   if (error.messageKey === "error.balanceAssertion" && error.messageArgs) {
     const [account, date, expected, currency, actual] = error.messageArgs;
     const displayAmount = (value: string | number) => {

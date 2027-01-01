@@ -26,7 +26,9 @@ A shared [KiokuFlow](https://github.com/takeshy/kiokuflow) and [KiokuFlow Deskto
 
 ## Installation
 
-1. Go to **Settings > Plugins** in KiokuFlow, or open the Plugin manager in KiokuFlow Desktop 0.8.1+
+**Desktop compatibility** — Accounting 0.8.0 requires a Desktop build that recognizes the `decisions` permission ([host change](https://github.com/takeshy/kiokuflow-desktop/commit/19ff1509bb71453e786f7679966b014b5ef9fb6d)). If you use the published Desktop 1.14.1 or earlier, keep [Accounting 0.7.0](https://github.com/takeshy/hub-accounting/releases/tag/v0.7.0) until you update Desktop.
+
+1. Go to **Settings > Plugins** in KiokuFlow, or open the Plugin manager in KiokuFlow Desktop
 2. Enter `takeshy/hub-accounting`
 3. Click **Install**
 
@@ -40,6 +42,24 @@ The same GitHub Release is used by both hosts. KiokuFlow loads `main.js` directl
 4. Record transactions via **New Transaction** — enter date, payee, narration, and at least two postings
 5. Open **Dashboard** and select a report from the tabs or the dropdown in narrow panes. In **Journal**, search by payee, narration, or account name.
 
+### Transactions before account opening
+
+An opening date is the first day an account can be used in the ledger. A March 17 purchase may flag two accounts if you set up Supplies and Ordinary Deposit on April 6.
+
+- If the receipt and payment account match, choose **Looks right**. Only the listed opening dates move back to March 17. The purchase date, amounts and other accounts stay unchanged.
+- Choose **Edit** to open the original entry. Nothing changes until you save. The form confirms any opening date changes before saving, including for AI drafts.
+- Where available, **Ask AI for help** sends account types, transaction and opening dates, and counts of accounts opened together. The model cannot change the ledger.
+
+Entries outside the fiscal year or with ambiguous opening directives require manual review. Check the year and the source file.
+
+[Example review](src/guide/en/opening.png)
+
+### Household and business ledgers
+
+- Click the ledger path, select **Household** and the fiscal year, then click **New Ledger**. With default settings, the 2026 business file is `accounting/2026.beancount` and the household file is `accounting/household/2026.beancount`. The two books have separate templates.
+- [Record household expenses, income and transfers](src/guide/en/household.png). Review spending changes on the dashboard or use [By tag](src/guide/en/tags.png) to explore a category. For mixed receipts, separate the categories and compare the amounts with the receipt total.
+- In a JPY business ledger, choose [Split household expense](src/guide/en/share.png). Enter the total, business percentage and payment account. Select a household ledger for the same fiscal year to link the personal share. Edit or delete the pair from the business ledger. The two files are saved in sequence. A failed business write triggers an attempt to restore the household file. Check both files if restoration fails.
+
 ## Check rules
 
 Open **Check rules** in the sidebar, a transaction or the plugin settings. You can use this before creating a ledger. Evaluation runs locally without AI. Closing the window discards the answers and leaves the ledger unchanged.
@@ -52,11 +72,11 @@ Open **Check rules** in the sidebar, a transaction or the plugin settings. You c
 
 Supported formats include standalone JSON-LD, fenced `jsonld` in Markdown and legacy `onto-schema/1` definitions. The picker lists `.jsonld`, `ontology.md`, `*.ontology.json` and files in `Ontologies/` first. Test cases embedded in a note never supply answers to the form.
 
-The [Japanese interface](README_ja.md#個人事業の税務ルール) also offers optional [jp-tax-okf](https://github.com/takeshy/jp-tax-okf/releases/latest) sample rules. Install and update actions contact GitHub, verify the ZIP and write the definitions and sources to `jp-tax-okf/` in the workspace. They store version and checksum information and stop on local edits. If the host has cached an older ZIP, select the latest ZIP from the link shown. On Web, an interrupted install may leave new files in place. Retry to reuse matching files. These examples have not had professional review.
+The [Japanese interface](README_ja.md#個人事業の税務ルール) also offers optional [jp-tax-okf](https://github.com/takeshy/jp-tax-okf/releases/latest) sample rules. Install and update actions contact GitHub, verify the ZIP and write the definitions and sources to `Knowledge/jp-tax-okf/` in the workspace. The form switches between four topics and can also open the older `jp-tax-okf/ontology.md` file. They store version and checksum information and stop on local edits. If the host has cached an older ZIP, select the latest ZIP from the link shown. On Web, an interrupted install may leave new files in place. Retry to reuse matching files. These examples have not had professional review.
 
 ## Illustrated guide
 
-Click **Guide** in Accounting or the plugin settings. The [offline guide](docs/guide-en.png) covers 17 topics in English and Japanese. Click any screenshot to enlarge it.
+Click **Guide** in Accounting or the plugin settings. The [offline guide](docs/guide-en.png) covers 21 topics in English and Japanese. Click any screenshot to enlarge it.
 
 - **[Transactions](src/guide/en/entry.png)** — Check the ledger path, then enter a transaction or duplicate a recent one. A copy omits the attachment. Use **Fill difference** for an empty amount. Check possible duplicates before saving. **Save & next** keeps the date and clears the other fields. Open **Tags, memo & options** to set up monthly drafts or mark an entry incomplete.
 - **[Monthly drafts](src/guide/en/monthly.png)** — Select **Suggest monthly from next month** on the original entry. Choose a month and review the draft before saving. Short months use the last available day. Stop suggestions by clearing the original checkbox. You can still change past dates. Set up recurring entries again after year-end close.
@@ -77,9 +97,13 @@ To link an existing image or PDF, open it and choose **Create a transaction from
 
 **AI Input** sends the description and account context through the host’s AI service. The web version also sends selected attachments and offers camera capture on supported devices. Desktop supports text prompts and configured models. Check the draft and attachment before saving. The last selected model and remembered CSV rules are stored in plugin settings.
 
-Check the date, amounts and payment method, especially fields marked **AI estimate**. Drafts with out-of-year dates, incompatible currencies, unknown or inactive accounts, invalid tax categories or unequal totals are rejected. If you send multiple files to the web model, select one file again in the entry form to link it.
+Check the date, amounts and payment method, especially fields marked **AI estimate**. Drafts with out-of-year dates, incompatible currencies, unknown or closed accounts, invalid tax categories or unequal totals are rejected. If you send multiple files to the web model, select one file again in the entry form to link it.
 
 After saving a new transaction with an attachment, choose **Read next receipt** on the web or **Enter next receipt** on Desktop.
+
+Before AI submission or saving, the plugin checks other entries in this ledger for the same attachment path or identical file contents. It cannot compare the contents of unreadable attachments.
+
+**AI model for category and tag suggestions** is off by default. Set it to request suggestions for a new entry, unmatched CSV rows or receipt items on the web. Use a version of KiokuFlow Web or Desktop that supports the Decisions API, grant the plugin the `decisions` permission and select a configured Gemini Decision 2 or JEV model. Requests share descriptions, merchant or item names and account choices with the selected model. Only the reading model receives the receipt file. Opening date advice is a separate action.
 
 ### Ledger text and precision
 

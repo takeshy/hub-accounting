@@ -8,7 +8,7 @@
  * Metadata-key equality provides an escape hatch for stable import IDs.
  */
 
-import { Transaction, LedgerData } from "../types";
+import { Transaction } from "../types";
 
 /** Normalize free-text for comparison: NFKC + collapse whitespace */
 function normalizeText(s: string): string {

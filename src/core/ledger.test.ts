@@ -517,7 +517,7 @@ describe("processPadDirectives", () => {
 
 it("recalculates pad per currency without writing synthetic transactions into the source", () => {
   const ledger: LedgerData = {
-    ...createEmptyLedger("JPY"),
+    ...createEmptyLedger("JPY", "default", "2025-01-01"),
     directives: [
       { type: "pad", date: "2025-01-01", account: "Assets:Cash", padAccount: "Equity:Opening-Balances" },
       { type: "balance", date: "2025-01-02", account: "Assets:Cash", currency: "USD", amount: 5.5 },

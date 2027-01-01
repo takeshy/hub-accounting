@@ -4,7 +4,7 @@
  */
 
 import { localDate } from "../format";
-import { LedgerData, Account, Directive } from "../types";
+import { LedgerData } from "../types";
 
 /** Account hover info */
 export interface AccountHoverInfo {

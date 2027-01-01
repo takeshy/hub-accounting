@@ -4,6 +4,7 @@ import type { LedgerData, Posting, Transaction, TransactionMetadataEntry } from 
 import { decimalAmount } from "./amount";
 import { autoBalance, isBalanced } from "./ledger";
 import { getTxnMeta } from "./metadata";
+import { postingTag, transactionTags, withPostingTag } from "./posting-tags";
 
 export function monthRange(month: string, offset = 0) {
   if (!/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("Invalid month");
@@ -13,7 +14,7 @@ export function monthRange(month: string, offset = 0) {
 }
 
 export function matchesMarker(txn: Transaction, query: string) {
-  return txn.tags.some(tag => ("#" + tag).toLowerCase() === query) ||
+  return transactionTags(txn).some(tag => ("#" + tag).toLowerCase() === query) ||
     txn.links.some(link => ("^" + link).toLowerCase() === query);
 }
 
@@ -24,10 +25,13 @@ export function formPostings(txn: Transaction, copy: boolean) {
   return txn.postings.map((posting, originalIndex) => {
     const balanced = resolved[originalIndex];
     const p = copy ? balanced : posting;
+    const fields: Posting = copy ? withPostingTag({
+      account: p.account, taxCategory: p.taxCategory, amount: p.amount, currency: p.currency,
+    }, postingTag(p)) : p;
     return {
       credit: decimalAmount(balanced).lt(0),
       entry: {
-        ...(copy ? { account: p.account, taxCategory: p.taxCategory } : p),
+        ...fields,
         currency: balanced.currency,
         originalIndex,
         amountInput: p.amount === null ? "" : decimalAmount(p).abs().toFixed(),
@@ -35,6 +39,20 @@ export function formPostings(txn: Transaction, copy: boolean) {
       },
     };
   });
+}
+
+// Keep advanced entries (implicit amounts, extra legs or posting annotations)
+// in the full form so a change of category can't discard their details.
+export function householdKind(txn: Transaction, currency: string) {
+  if (txn.postings.length !== 2 || !isBalanced(txn) || txn.postings.some(p =>
+    !p.amount || p.currency !== currency || p.comment || p.metadata || p.taxCategory || p.exactAmount)) return null;
+  const [a, b] = txn.postings;
+  const [debit, credit] = a.amount! > 0 ? [a.account, b.account] : [b.account, a.account];
+  const payment = (name: string) => /^(Assets|Liabilities):/.test(name);
+  if (payment(credit) && debit.startsWith("Expenses:")) return "expense";
+  if (payment(debit) && credit.startsWith("Income:")) return "income";
+  if (payment(credit) && payment(debit)) return "transfer";
+  return null;
 }
 
 type Input = Posting & { amountInput?: string };

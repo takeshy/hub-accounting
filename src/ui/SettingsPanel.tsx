@@ -8,6 +8,8 @@ import { t, getLanguage } from "../i18n";
 import { RuleTools } from "./RuleCheckModal";
 import type { RuleHost } from "../ontology";
 import { useLanguage } from "./useLanguage";
+import type { DecisionsAPI } from "../ai/decisions";
+import { useDecisionModels } from "./DecisionSuggestion";
 import { setState } from "../store";
 import { AccountingSettings, DEFAULT_SETTINGS } from "../types";
 
@@ -18,6 +20,7 @@ const currencies = [
 
 interface PluginAPI extends RuleHost {
   language?: string;
+  decisions?: DecisionsAPI;
 }
 
 interface SettingsPanelProps {
@@ -30,6 +33,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
   const [settings, setLocalSettings] = React.useState<AccountingSettings>(DEFAULT_SETTINGS);
 
   const japanese = useLanguage(props.language ?? props.api.language) === "ja";
+  const models = useDecisionModels(props.api.decisions);
   const profile = settings.taxProfile;
 
   React.useEffect(() => {
@@ -123,6 +127,17 @@ export function SettingsPanel(props: SettingsPanelProps) {
           <option value={2}>2</option>
           <option value={3}>3</option>
         </select>
+        <label>{t("decision.settings")}
+          <select value={settings.decisionModel ?? ""}
+            onChange={e => setLocalSettings({ ...settings, decisionModel: e.currentTarget.value || undefined })}>
+            <option value="">{t("decision.off")}</option>
+            {settings.decisionModel && !models.some(m => m.id === settings.decisionModel) &&
+              <option disabled value={settings.decisionModel}>{t("decision.unavailable")}</option>}
+            {models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+          </select>
+        </label>
+        <small>{t(models.length ? "decision.setup" : "decision.configure")}</small>
+
         <label>{t("settings.directory")}</label>
         <input
           type="text"

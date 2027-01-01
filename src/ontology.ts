@@ -1,3 +1,4 @@
+import { taxNotePaths } from "./core/rule-entry";
 import type { LedgerFiles } from "./store";
 import { loadRuleBook, subjectConcepts } from "./core/rule-check";
 
@@ -20,7 +21,7 @@ function publicPath(path: string) {
 }
 
 export const suggested = (path: string) =>
-  /\.jsonld$|(?:^|[/.])ontology\.(?:md|json)$|(?:^|\/)ontologies\//i.test(path);
+  Object.values(taxNotePaths).includes(path) || /\.jsonld$|(?:^|[/.])ontology\.(?:md|json)$|(?:^|\/)ontologies\//i.test(path);
 
 /** Web search covers nested folders without the listFiles limit. Desktop lists the whole workspace. */
 export async function ontologyCandidates(drive: LedgerFiles) {

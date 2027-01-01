@@ -12,7 +12,7 @@ import { LedgerPanel } from "./ui/LedgerPanel";
 import { SettingsPanel } from "./ui/SettingsPanel";
 import { MainView } from "./ui/MainView";
 import { JournalTemplate, AccountingSettings, DEFAULT_SETTINGS } from "./types";
-import { getDefaultTemplates } from "./core/templates";
+import { getDefaultTemplates, householdTemplates } from "./core/templates";
 import { closeLedger, setState, type LedgerFiles } from "./store";
 import { adaptPluginAPI, accountingMainViewLocation } from "./host";
 
@@ -79,6 +79,10 @@ class AccountingPlugin {
     api.registerSettingsTab({
       component: SettingsPanel,
     });
+
+    void api.storage.get("householdTemplates").then(saved => {
+      setState({ householdTemplates: Array.isArray(saved) ? saved : householdTemplates() });
+    }).catch(() => setState({ householdTemplates: householdTemplates() }));
 
     // Load templates from storage (async, fire-and-forget)
     (async () => {

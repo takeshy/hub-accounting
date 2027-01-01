@@ -1,10 +1,12 @@
-import { axiomToJSON, type Schema } from "onto-ts";
+import type { Schema } from "onto-ts";
 import type { AccountingSettings, Posting } from "../types";
 import type { RuleAnswers } from "./rule-check";
 
-export const JP_TAX_PREFIX = "https://github.com/takeshy/jp-tax-okf#";
+import { JP_TAX_PREFIX } from "obsidian-ontology-form";
+export { JP_TAX_PREFIX, outsideTaxPeriod, percentToBasisPoints } from "obsidian-ontology-form";
 
 export interface RuleEntry {
+  businessShareBp?: number;
   date?: string;
   yen?: number;
   subject?: TaxSubject;
@@ -15,6 +17,15 @@ export const taxSubjects = {
   Asset: "減価償却・少額資産", SharedExpense: "家事按分", Expense: "必要経費", BlueReturn: "青色申告特別控除",
 };
 export type TaxSubject = keyof typeof taxSubjects;
+
+export const taxFolder = "Knowledge/jp-tax-okf";
+export const taxNotePaths: Record<TaxSubject, string> = {
+  Asset: taxFolder + "/ontologies/asset.md",
+  Expense: taxFolder + "/ontologies/expense.md",
+  SharedExpense: taxFolder + "/ontologies/shared-expense.md",
+  BlueReturn: taxFolder + "/ontologies/blue-return.md",
+};
+export const taxTopics = Object.keys(taxNotePaths) as TaxSubject[];
 
 /** Route to a questionnaire only. Never treat a keyword match as a tax fact. */
 export function taxSuggestion(narration: string, debits: Pick<Posting, "account">[]): TaxSubject | undefined {
@@ -52,28 +63,11 @@ export function initialRuleAnswers(schema: Schema, subject: string, entry?: Rule
   if (subject === "Asset") {
     if (entry.date && schema.properties.get("acquired_on")?.type === "date") answers.values.acquired_on = entry.date;
     if (entry.yen && schema.properties.get("acquisition_cost")?.type === "integer") answers.values.acquisition_cost = entry.yen;
+  } else if (subject === "SharedExpense" && entry.businessShareBp !== undefined &&
+      schema.properties.get("business_share_bp")?.type === "integer") {
+    answers.values.business_share_bp = entry.businessShareBp;
   } else if (subject === "BlueReturn" && (entry.date || entry.year) && schema.properties.get("tax_year")?.type === "integer") {
     answers.values.tax_year = entry.year ?? Number(entry.date?.slice(0, 4));
   }
   return answers;
-}
-
-/** Only the direct period constraints of the Japanese bundle are used for presentation. */
-export function outsideTaxPeriod(schema: Schema, concept: string, { values }: RuleAnswers): boolean {
-  if (schema.prefix !== JP_TAX_PREFIX) return false;
-  return schema.conceptMeta(concept).axioms.some(a => {
-    const rule = axiomToJSON(a);
-    if (typeof rule === "string") return false;
-    if (rule.op === "hasValue" && rule.property === "tax_year" && typeof values.tax_year === "number")
-      return typeof rule.value === "number" && rule.value !== values.tax_year;
-    const date = values.acquired_on;
-    if (rule.op !== "dataSome" || rule.property !== "acquired_on" || typeof date !== "string") return false;
-    const { gte, lte } = rule.range;
-    return (typeof gte === "string" && date < gte) || (typeof lte === "string" && date > lte);
-  });
-}
-
-export function percentToBasisPoints(value: string): number | undefined {
-  if (!/^(?:\d+|\d*\.\d{1,2})$/.test(value) || Number(value) > 100) return undefined;
-  return Math.round(Number(value) * 100);
 }

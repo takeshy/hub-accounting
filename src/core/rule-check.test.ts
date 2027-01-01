@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { extractOntologyJSON, ontologyDocument } from "onto-ts";
-import { checkRules, judgementsOf, loadRuleBook, RuleBookError, ruleForm, subjectConcepts } from "./rule-check";
+import { compileDecisionTable, extractOntologyJSON, ontologyDocument, schemaFromJSON, schemaToJSON } from "onto-ts";
+import { checkRules, evaluateRules, judgementsOf, loadRuleBook, RuleBookError, ruleForm, subjectConcepts } from "./rule-check";
 
 const json = readFileSync(new URL("./fixtures/shori-kubun.json", import.meta.url), "utf8");
 const markdown = `---\ntype: Ontology\ntitle: 処理区分\n---\n\n\`\`\`json\n${json}\n\`\`\`\n`;
@@ -13,9 +13,9 @@ describe("rule check", () => {
     expect(subjectConcepts(schema).sort()).toEqual(["Asset", "Taxpayer"]);
     expect(judgementsOf(schema, "Asset")).toEqual(expect.arrayContaining(["ShogakuAsset", "IkkatsuOption", "ChushoTokureiOption"]));
     const form = ruleForm(schema, "Asset");
-    expect(form.fields).toContainEqual({ property: "acquired_on", label: "取得日", type: "date" });
-    expect(form.groups).toEqual([{ property: "owner", label: "所有者", concept: "Taxpayer", conceptLabel: "個人事業者" }]);
-    expect(form.fields).toContainEqual({ property: "employees", label: "常時使用する従業員の数", type: "integer", group: "owner" });
+    expect(form.fields).toContainEqual(expect.objectContaining({ property: "acquired_on", label: "取得日", type: "date" }));
+    expect(form.groups).toMatchObject([{ property: "owner", label: "所有者", concept: "Taxpayer", multiple: false }]);
+    expect(form.fields).toContainEqual(expect.objectContaining({ key: "owner/employees", property: "employees", label: "常時使用する従業員の数", type: "integer", group: "owner" }));
   });
 
   it("judges an asset and cites the provisions", () => {
@@ -50,7 +50,7 @@ describe("rule check", () => {
   it("keeps typed subjects and related fields when the legacy schema is saved as JSON-LD", () => {
     const converted = loadRuleBook(ontologyDocument(loadRuleBook(json)));
     expect(subjectConcepts(converted).sort()).toEqual(["Asset", "Taxpayer"]);
-    expect(ruleForm(converted, "Asset")).toEqual(ruleForm(schema, "Asset"));
+    expect(ruleForm(converted, "Asset").toJSON()).toEqual(ruleForm(schema, "Asset").toJSON());
   });
 });
 
@@ -89,7 +89,7 @@ describe("JSON-LD rules without declared subjects", () => {
       const book = loadRuleBook(source);
       expect(subjectConcepts(book).sort()).toEqual(["Discount", "Member", "Shipping"]);
       const form = ruleForm(book, "Shipping");
-      expect(form.fields).toEqual([{ property: "total", label: "商品合計", type: "integer" }]);
+      expect(form.fields).toMatchObject([{ property: "total", label: "商品合計", type: "integer" }]);
       const judge = (total?: number) => checkRules(book, form, { values: { total }, related: {} })[0];
       expect(judge()).toMatchObject({ status: "unknown", missing: ["total"] });
       expect(judge(4999).status).toBe("refuted");
@@ -99,7 +99,7 @@ describe("JSON-LD rules without declared subjects", () => {
 
   it("derives a buyer form from the relation without assuming membership", () => {
     const form = ruleForm(schema, "Discount");
-    expect(form.groups).toEqual([{ property: "buyer", label: "購入者" }]);
+    expect(form.groups).toMatchObject([{ property: "buyer", label: "購入者", concept: null }]);
     expect(form.fields.map(f => [f.group, f.property])).toEqual([
       [undefined, "total"], ["buyer", "active"], ["buyer", "purchases"],
     ]);
@@ -114,5 +114,47 @@ describe("JSON-LD rules without declared subjects", () => {
   it("rejects test data alone and surfaces invalid definitions", () => {
     expect(() => loadRuleBook('```json\n{"individuals":{}}\n```')).toThrow(RuleBookError);
     expect(() => loadRuleBook('```jsonld\n{bad}\n```', "ja")).toThrow(/オントロジーが無効/);
+  });
+});
+
+describe("onto-ts decision forms", () => {
+  const example = (name: string) => readFileSync(new URL("../../node_modules/onto-ts/examples/" + name, import.meta.url), "utf8");
+
+  it("keeps repeated line items separate and waits for an explicit complete list", () => {
+    const schema = loadRuleBook(example("order-lines.md"));
+    const form = ruleForm(schema, "Order");
+    const related = { "lines/product": { price: 1 }, "lines[1]/product": { price: 5000 } };
+    expect(form.layout({}, ["lines[1]"]).byKey.has("lines[1]/product/price")).toBe(true);
+    const judge = (closed?: boolean) => evaluateRules(form, { values: { "@closed/lines": closed }, related });
+    expect(judge().results.find(r => r.concept === "Pair")).toMatchObject({ status: "unknown", missing: ["@closed/lines"] });
+    expect(judge(true).results.map(r => r.status)).toEqual(["entailed", "entailed"]);
+    expect(judge(true).markdown()).toContain("Decision report");
+    expect(judge(true).markdown()).not.toContain('"price": 5000');
+  });
+
+  it("resolves priority and exclusion, including when the note has compiled predicates", () => {
+    const base = loadRuleBook(ontologyDocument(schemaFromJSON({
+      format: "onto-schema/1", prefix: "https://example.org/request#",
+      properties: { personal: { type: "boolean", functional: true } },
+      concepts: { Request: { properties: ["personal"] } },
+    })));
+    const table = { subject: "Request", rows: [
+      { id: "Excluded", priority: 10, when: { personal: true }, outcome: null },
+      { id: "Default", priority: 1, when: {}, outcome: "accept" },
+    ] } as const;
+    const policy = compileDecisionTable(base, table);
+    const compiled = ontologyDocument(policy.schema);
+    const block = "\n```decision-table\n" + JSON.stringify(table) + "\n```";
+    const legacy = "```json\n" + JSON.stringify(schemaToJSON(base)) + "\n```";
+    for (const doc of [compiled, ontologyDocument(base) + block, legacy + block]) {
+      const schema = loadRuleBook(doc);
+      expect(subjectConcepts(schema)).toEqual(["Request"]);
+      const judge = (personal?: boolean) => evaluateRules(ruleForm(schema, "Request"), { values: { personal }, related: {} });
+      expect(judge().decision).toMatchObject({ status: "unknown", outcome: null });
+      expect(judge(true).decision).toMatchObject({ status: "notApplicable", selected: ["Excluded"] });
+      expect(judge(false).decision).toMatchObject({ status: "decided", outcome: "accept" });
+      expect(judge(false).markdown()).toContain("accept");
+    }
+    expect(() => loadRuleBook(compiled + "\n```decision-table\n{}\n```")).toThrow(RuleBookError);
   });
 });

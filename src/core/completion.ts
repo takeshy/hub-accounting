@@ -3,7 +3,8 @@
  * Based on beancount-lsp's completion logic.
  */
 
-import { LedgerData, Transaction, Account } from "../types";
+import { LedgerData } from "../types";
+import { transactionTags } from "./posting-tags";
 
 /** Completion candidate with metadata */
 export interface CompletionCandidate {
@@ -52,7 +53,7 @@ export function collectTags(ledger: LedgerData): CompletionCandidate[] {
 
   for (const dir of ledger.directives) {
     const tags =
-      dir.type === "transaction" ? dir.data.tags :
+      dir.type === "transaction" ? transactionTags(dir.data) :
       dir.type === "note" || dir.type === "document" ? dir.tags ?? [] :
       [];
     for (const tag of tags) {
@@ -82,14 +83,6 @@ export function collectLinks(ledger: LedgerData): CompletionCandidate[] {
   return Array.from(counts.entries())
     .map(([label, count]) => ({ label, kind: "link" as const, count }))
     .sort((a, b) => (b.count || 0) - (a.count || 0) || a.label.localeCompare(b.label));
-}
-
-/** Ranked payee/narration candidate */
-interface RankedString {
-  label: string;
-  group: number;
-  count: number;
-  roles: "payee" | "narration" | "both";
 }
 
 /** Collect payees with frequency ranking */

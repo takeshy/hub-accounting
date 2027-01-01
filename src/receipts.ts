@@ -108,3 +108,44 @@ export async function readReceiptFile(drive: Pick<LedgerFiles, "readFile">, id: 
   receiptExtension(file);
   return file;
 }
+
+function receiptPath(name: string) {
+  return receiptMime(name) && !/[\\:\p{Cc}]/u.test(name) && name.split("/").every(part => part && !part.startsWith("."));
+}
+
+export async function receiptDuplicate(drive: LedgerFiles, rows: Transaction[], attachment: Attachment,
+  editingId: string | null = null, signal?: AbortSignal): Promise<Transaction | undefined> {
+  if (!attachment) return;
+  const path = typeof attachment === "string" ? attachment : "move" in attachment ? attachment.path : "";
+  const documents = new Map<string, Transaction>();
+  for (const txn of rows) {
+    if (txn.id === editingId || txn.generatedPad) continue;
+    const linked = getTxnMeta(txn.metadata, "document");
+    if (!linked || !receiptPath(linked)) continue;
+    if (linked === path) return txn;
+    documents.set(linked, txn);
+  }
+  if (!documents.size) return;
+  const file = typeof attachment === "string" || "move" in attachment ? undefined : attachment;
+  if (path && !receiptPath(path)) return;
+  signal?.throwIfAborted();
+  const files = drive.searchFiles ? await drive.searchFiles("") : await drive.listFiles();
+  const ids = new Map(files.map(f => [f.name, f.id]));
+  const read = (name: string) => readReceiptFile(drive, ids.get(name)!, name);
+  const incoming = file ?? (ids.has(path) ? await read(path) : undefined);
+  if (!incoming || !incoming.size || incoming.size > MAX_RECEIPT_BYTES) return;
+  const bytes = new Uint8Array(await incoming.arrayBuffer());
+  for (const [name, txn] of documents) {
+    signal?.throwIfAborted();
+    if (!ids.has(name)) continue;
+    const other = await read(name).catch(() => undefined);
+    if (other?.size !== incoming.size) continue;
+    const data = new Uint8Array(await other.arrayBuffer());
+    if (bytes.every((byte, i) => byte === data[i])) return txn;
+  }
+}
+
+export function duplicateReceiptMessage(txn: Transaction, action: "send" | "save") {
+  return tFormat(action === "send" ? "receipt.duplicateSend" : "receipt.duplicateSave",
+    txn.date, txn.payee || txn.narration, getTxnMeta(txn.metadata, "document"));
+}

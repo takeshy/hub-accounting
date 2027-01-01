@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ruleEntry, initialRuleAnswers, JP_TAX_PREFIX, outsideTaxPeriod, percentToBasisPoints, taxSuggestion } from "./rule-entry";
-import { loadRuleBook } from "./rule-check";
+import { evaluateRules, loadRuleBook, ruleForm } from "./rule-check";
 
 const debit = { account: "Assets:Equipment", amount: 150000, currency: "" };
 const entry = ruleEntry("2026-04-01", [debit], "JPY");
@@ -10,6 +10,7 @@ function book(prefix: string) {
     format: "onto-schema/1", prefix,
     properties: {
       acquisition_cost: { type: "integer", functional: true },
+      business_share_bp: { type: "integer", functional: true },
       acquired_on: { type: "date", functional: true },
       tax_year: { type: "integer", functional: true },
       blue_return: { type: "boolean", functional: true },
@@ -27,6 +28,18 @@ function book(prefix: string) {
 }
 
 describe("journal entry rule suggestions", () => {
+  it("keeps tax periods separate from negative verdicts in exported reports", () => {
+    const jp = book(JP_TAX_PREFIX);
+    const report = (year: number, lang: string) => evaluateRules(ruleForm(jp, "BlueReturn", lang), {
+      values: { tax_year: year }, related: {},
+    }).markdown();
+    expect(report(2040, "ja")).toContain("対象期間外（1件）");
+    expect(report(2040, "ja")).not.toContain("Filing · refuted");
+    expect(report(2040, "en")).toContain("Outside the selected period (1)");
+    expect(report(2026, "en")).not.toContain("Outside the selected period");
+    expect(report(2026, "en")).toContain("Filing · entailed");
+  });
+
   it("suggests a questionnaire from the purpose or debit, without assuming eligibility", () => {
     expect(taxSuggestion("ＰＣ購入", [{ account: "Expenses:Supplies" }])).toBe("Asset");
     expect(taxSuggestion("家賃", [])).toBe("SharedExpense");
@@ -37,6 +50,12 @@ describe("journal entry rule suggestions", () => {
   it("converts percentages exactly, including zero and decimal values", () => {
     expect(["0", "0.01", "50", "56.78", "100.00"].map(percentToBasisPoints)).toEqual([0, 1, 5000, 5678, 10000]);
     for (const value of ["", "5000", "100.01", "-1", "0.009", "1e1"]) expect(percentToBasisPoints(value)).toBeUndefined();
+  });
+  it("prefills only the business percentage of the matching shared expense rule", () => {
+    const share = { businessShareBp: 1325 };
+    expect(initialRuleAnswers(book(JP_TAX_PREFIX), "SharedExpense", share).values).toEqual({ business_share_bp: 1325 });
+    expect(initialRuleAnswers(book(JP_TAX_PREFIX), "Expense", share).values).toEqual({});
+    expect(initialRuleAnswers(book("https://example.org/"), "SharedExpense", share).values).toEqual({});
   });
   it("uses explicit false and zero profile values only for the relevant Japanese rule fields", () => {
     const jp = book(JP_TAX_PREFIX);

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { readReceiptFile, saveReceipt, savePickedReceipt } from "./receipts";
+import { receiptDuplicate, readReceiptFile, saveReceipt, savePickedReceipt } from "./receipts";
 import type { Transaction } from "./types";
 
 vi.mock("react", () => ({}));
@@ -72,4 +72,25 @@ it.each(["dGVzdA==", "data:image/png;base64,dGVzdA=="])("loads a workspace recei
   expect(file.name).toBe("photo.png");
   expect(file.type).toBe("image/png");
   expect(await file.text()).toBe("test");
+});
+
+it("checks receipt paths and bytes before saving or sending, ignoring missing and private paths", async () => {
+  const path = "receipts/file.pdf";
+  const linked = (name: string): Transaction => ({ ...txn, metadata: [{ entry: ["document", JSON.stringify(name)], postingIndex: 0 }] });
+  const row = linked(path);
+  const drive = {
+    listFiles: async () => [path, ".private/a.pdf", "missing.pdf"].map(name => ({ name, id: name })),
+    createFile: vi.fn(), updateFile: vi.fn(),
+    readFile: vi.fn(async (name: string) => {
+      if (name !== path) throw new Error("missing");
+      return btoa("receipt");
+    }),
+  };
+  expect(await receiptDuplicate(drive, [row], path)).toBe(row);
+  expect(await receiptDuplicate(drive, [row], path, row.id)).toBeUndefined();
+  expect(drive.readFile).not.toHaveBeenCalled();
+  const file = new File(["receipt"], "other.pdf", { type: "application/pdf" });
+  expect(await receiptDuplicate(drive, [linked(".private/a.pdf"), linked("missing.pdf"), row], file)).toBe(row);
+  expect(drive.readFile.mock.calls.flat()).toEqual(["missing.pdf", path]);
+  expect(await receiptDuplicate(drive, [row], new File(["another"], "new.pdf"))).toBeUndefined();
 });

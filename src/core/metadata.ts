@@ -1,4 +1,5 @@
 import { TransactionMetadataEntry } from "../types";
+import { normalizeMarker, tagToken, validLink, validTag } from "./tags";
 
 type Metadata = TransactionMetadataEntry[] | undefined;
 
@@ -46,9 +47,12 @@ export function mergeTransactionMetadata(metadata: Metadata, note: string, docum
 export function parseTagsAndLinks(input: string) {
   const tags = new Set<string>();
   const links = new Set<string>();
-  for (const token of input.trim().split(/\s+/).filter(Boolean)) {
-    if (!/^[#^][\w.-]+$/.test(token)) return null;
-    (token.startsWith("#") ? tags : links).add(token.slice(1));
+  for (const token of input.trim().split(/\s+/).filter(Boolean).map(normalizeMarker)) {
+    const name = token.slice(1);
+    if (token.startsWith("#") && validTag(name)) tags.add(name);
+    else if (token.startsWith("^") && validLink(name)) links.add(name);
+    else return null;
   }
+  if (new Set([...tags].map(tagToken)).size !== tags.size) return null;
   return { tags: [...tags], links: [...links] };
 }

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { localDate } from "../format";
 import { t } from "../i18n";
-import { useStore, type LedgerFiles } from "../store";
+import { validLedgerPath, useStore, type LedgerFiles } from "../store";
 import { monthRange } from "../core/workflows";
 import { generateBalanceSheet, generateIncomeStatement, generateTrialBalance } from "../core/reports";
 import { BalanceSheetView, IncomeStatementView, TrialBalanceView, EmbeddedReport } from "./MainView";
@@ -21,11 +21,6 @@ function readConfig(config: unknown) {
     month: typeof month === "string" ? month : "",
     report: typeof report === "string" ? report : "income-statement",
   };
-}
-
-export function validLedgerPath(path: string) {
-  return /\.(beancount|bean|ledger)$/i.test(path) && !path.includes("\\") &&
-    path.split("/").every(part => part && !part.startsWith("."));
 }
 
 function ConfigEditor({ config, onChange }: { config: unknown; onChange: (value: unknown) => void }) {

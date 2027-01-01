@@ -4,6 +4,8 @@
  */
 
 import * as React from "react";
+import { householdPath, sameYearHousehold, splitId, updateHousehold, type SplitChange } from "./core/shared-expense";
+import { ledgerFiscalYear } from "./core/fiscal";
 import { parse } from "./core/parser";
 import { readLedger, writeLedger } from "./core/document";
 import { t, tFormat } from "./i18n";
@@ -27,6 +29,7 @@ export interface StoreState {
   pendingOnly: boolean;
   receiptPath?: string;
   templates: JournalTemplate[];
+  householdTemplates: JournalTemplate[];
 }
 
 type Listener = (state: StoreState) => void;
@@ -48,6 +51,7 @@ const initialState: StoreState = {
   copyTxnId: null,
   pendingOnly: false,
   templates: [],
+  householdTemplates: [],
 };
 
 let state: StoreState = { ...initialState };
@@ -158,7 +162,54 @@ export function assertReadable(ledger: LedgerData | null): void {
   if (unsupported?.line !== undefined) throw new Error(tFormat("file.parseError", unsupported.line) + " " + unsupported.message);
 }
 
-export async function saveLedger(previous: LedgerData, updated: LedgerData): Promise<void> {
+export function validLedgerPath(path: string) {
+  return /\.(beancount|bean|ledger)$/i.test(path) && !/[\\:\p{Cc}]/u.test(path) &&
+    path.split("/").every(part => part && !part.startsWith("."));
+}
+
+function ledgerFiles(drive: LedgerDrive): LedgerFiles {
+  if (!("listFiles" in drive && typeof drive.listFiles === "function" &&
+        "createFile" in drive && typeof drive.createFile === "function")) throw new Error(t("file.changed"));
+  return drive as LedgerFiles;
+}
+
+async function prepareHousehold(drive: LedgerFiles, previous: LedgerData, change: SplitChange, path: string) {
+  const oldPath = householdPath(change.before);
+  const id = splitId(change.after ?? change.before);
+  const { fileName, fileId, settings } = state;
+  if (!validLedgerPath(path) || path === fileName || !id ||
+      previous.transactions.filter(t => splitId(t) === id).length !== (splitId(change.before) ? 1 : 0) ||
+      (oldPath && change.after && (!householdPath(change.after) ||
+        (oldPath !== path && await findFile(drive, oldPath))))) throw new Error(t("split.conflict"));
+  const files = drive.searchFiles ? await drive.searchFiles(path) : await drive.listFiles();
+  const matches = files.filter(file => file.name === path);
+  if (matches.length !== 1 || matches[0].id === fileId) throw new Error(t("split.target"));
+  const file = matches[0];
+  const home = readLedger(await drive.readFile(file.id));
+  const month = settings.fiscalYearStartMonth;
+  if (!sameYearHousehold(home.ledger, path, ledgerFiscalYear(fileName, previous, month), month)) throw new Error(t("split.target"));
+  assertReadable(home.ledger);
+  const next = updateHousehold(home.ledger, change);
+  const text = writeLedger(home, next, settings.decimalPlaces);
+  const parsed = parse(text);
+  if (parsed.directives.length !== next.directives.length || parsed.errors.some(e => e.severity === "error")) {
+    throw new Error(t("file.additionalSyntax"));
+  }
+  return {
+    write: async () => {
+      if (await drive.readFile(file.id) !== home.text || state.ledger !== previous) throw new Error(t("file.changed"));
+      await drive.updateFile(file.id, text);
+    },
+    rollback: async () => {
+      try {
+        if (await drive.readFile(file.id) !== text) throw new Error();
+        await drive.updateFile(file.id, home.text);
+      } catch { throw new Error(tFormat("split.rollback", path)); }
+    },
+  };
+}
+
+export async function saveLedger(previous: LedgerData, updated: LedgerData, change?: SplitChange): Promise<void> {
   const { fileId, ledger, settings } = state;
   const drive = activeDrive;
   const original = source;
@@ -176,8 +227,22 @@ export async function saveLedger(previous: LedgerData, updated: LedgerData): Pro
   }
   setState({ saving: true });
   try {
-    if (await drive.readFile(fileId) !== original.text || source !== original || state.loading) throw new Error(t("file.changed"));
-    await drive.updateFile(fileId, text);
+    const path = householdPath(change?.after) || householdPath(change?.before);
+    const paired = path && change ? await prepareHousehold(ledgerFiles(drive), previous, change, path) : undefined;
+    const verify = async () => {
+      if (await drive.readFile(fileId) !== original.text || source !== original || state.loading) throw new Error(t("file.changed"));
+    };
+    if (paired) {
+      await verify();
+      await paired.write();
+    }
+    try {
+      await verify();
+      await drive.updateFile(fileId, text);
+    } catch (error) {
+      await paired?.rollback();
+      throw error;
+    }
     if (state.fileId === fileId && state.ledger === previous) {
       // Keep the form and report transaction IDs stable across local saves.
       source = { text, spans, ledger: updated };
@@ -189,13 +254,26 @@ export async function saveLedger(previous: LedgerData, updated: LedgerData): Pro
 }
 
 export function displayDate(date: string): string {
-  const pattern = state.settings.dateFormat;
-  if (pattern === "yyyy-MM-dd") return date;
-  const [year, month, day] = date.split("-");
-  return pattern === "dd/MM/yyyy" ? [day, month, year].join("/") : [month, day, year].join("/");
+  return dateFormatter(state.settings.dateFormat)(date);
 }
 
 /** React hook - subscribes to store changes. */
 export function useStore(): StoreState {
   return React.useSyncExternalStore(subscribe, getState, getState);
+}
+
+/** For mounted report and entry children that require an open file. */
+export function useBook() {
+  const state = useStore();
+  const { ledger, settings } = state;
+  if (!ledger || !activeDrive) throw new Error(t("file.changed"));
+  return { ...state, ledger, drive: ledgerFiles(activeDrive),
+    settings: { ...settings, defaultCurrency: ledger.options.operating_currency || settings.defaultCurrency } };
+}
+export function dateFormatter(format: AccountingSettings["dateFormat"]) {
+  return (date: string) => {
+    if (format === "yyyy-MM-dd") return date;
+    const [year, month, day] = date.split("-");
+    return format === "dd/MM/yyyy" ? [day, month, year].join("/") : [month, day, year].join("/");
+  };
 }

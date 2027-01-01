@@ -20,6 +20,7 @@ import {
 } from "../types";
 import { amountFields } from "./amount";
 import { splitComment, stringValue } from "./metadata";
+import { readMarkers } from "./tags";
 import { uid } from "../format";
 
 /** Extract account type from full account name */
@@ -51,7 +52,7 @@ export function parse(text: string, spans?: { start: number; end: number }[]): L
     recordSpan();
     const line = lines[i];
     const [trimmed, inlineComment] = splitComment(line.trim());
-    const push = (dir: Directive) => directives.push(inlineComment ? { ...dir, inlineComment } : dir);
+    const push = (dir: Directive, comment = inlineComment) => directives.push(comment ? { ...dir, inlineComment: comment } : dir);
 
     // Skip empty lines
     if (trimmed === "") {
@@ -163,13 +164,7 @@ export function parse(text: string, spans?: { start: number; end: number }[]): L
       // Note directive
       const noteMatch = rest.match(/^note\s+([\p{L}\p{N}_:-]+)\s+"((?:\\.|[^"\\])*)"(.*)$/u);
       if (noteMatch) {
-        const tags: string[] = [];
-        const links: string[] = [];
-        const remainder = noteMatch[3];
-        const tagMatches = remainder.matchAll(/#([\w.-]+)/g);
-        for (const m of tagMatches) tags.push(m[1]);
-        const linkMatches = remainder.matchAll(/\^([\w.-]+)/g);
-        for (const m of linkMatches) links.push(m[1]);
+        const { tags, links, comment } = readMarkers(noteMatch[3], inlineComment);
         push({
           type: "note",
           date,
@@ -177,7 +172,7 @@ export function parse(text: string, spans?: { start: number; end: number }[]): L
           comment: unquote(noteMatch[2]),
           ...(tags.length > 0 ? { tags } : {}),
           ...(links.length > 0 ? { links } : {}),
-        });
+        }, comment);
         i++;
         continue;
       }
@@ -185,13 +180,7 @@ export function parse(text: string, spans?: { start: number; end: number }[]): L
       // Document directive
       const documentMatch = rest.match(/^document\s+([\p{L}\p{N}_:-]+)\s+"((?:\\.|[^"\\])*)"(.*)$/u);
       if (documentMatch) {
-        const tags: string[] = [];
-        const links: string[] = [];
-        const remainder = documentMatch[3];
-        const tagMatches = remainder.matchAll(/#([\w.-]+)/g);
-        for (const m of tagMatches) tags.push(m[1]);
-        const linkMatches = remainder.matchAll(/\^([\w.-]+)/g);
-        for (const m of linkMatches) links.push(m[1]);
+        const { tags, links, comment } = readMarkers(documentMatch[3], inlineComment);
         push({
           type: "document",
           date,
@@ -199,7 +188,7 @@ export function parse(text: string, spans?: { start: number; end: number }[]): L
           path: unquote(documentMatch[2]),
           ...(tags.length > 0 ? { tags } : {}),
           ...(links.length > 0 ? { links } : {}),
-        });
+        }, comment);
         i++;
         continue;
       }
@@ -241,18 +230,8 @@ export function parse(text: string, spans?: { start: number; end: number }[]): L
         }
 
         // Extract tags and links from remainder after quoted strings only
-        const tags: string[] = [];
-        const links: string[] = [];
-        let remainder = metaPart;
-        if (twoStringMatch) {
-          remainder = twoStringMatch[3];
-        } else if (oneStringMatch) {
-          remainder = oneStringMatch[2];
-        }
-        const tagMatches = remainder.matchAll(/#([\w.-]+)/g);
-        for (const m of tagMatches) tags.push(m[1]);
-        const linkMatches = remainder.matchAll(/\^([\w.-]+)/g);
-        for (const m of linkMatches) links.push(m[1]);
+        const remainder = twoStringMatch?.[3] ?? oneStringMatch?.[2] ?? metaPart;
+        const { tags, links, comment: headerComment } = readMarkers(remainder, inlineComment);
 
         // Parse postings and metadata (indented lines following the transaction header)
         // Metadata before any posting is transaction-level; after a posting it belongs to that posting.
@@ -333,7 +312,7 @@ export function parse(text: string, spans?: { start: number; end: number }[]): L
           ...(txnMeta.length > 0 ? { metadata: txnMeta } : {}),
         };
         transactions.push(txn);
-        push({ type: "transaction", data: txn });
+        push({ type: "transaction", data: txn }, headerComment);
         continue;
       }
 

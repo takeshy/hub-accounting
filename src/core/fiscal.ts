@@ -3,9 +3,10 @@
  */
 
 import { amountFields } from "./amount";
-import { LedgerData, Account, Directive } from "../types";
+import { LedgerData, Account, Directive, LedgerTemplate } from "../types";
 import { uid, localDate } from "../format";
 import {
+  bookHeader, isHousehold, createEmptyLedger,
   exactBalances,
   getAccountType,
   refreshErrors,
@@ -42,10 +43,20 @@ export function ledgerFiscalYear(fileName: string, ledger: LedgerData | null, st
   return year ? Number(year) : getFiscalYear(ledger?.transactions[0]?.date ?? localDate(), startMonth);
 }
 
+export function defaultTemplate(currency: string): LedgerTemplate {
+  return currency === "JPY" ? "japan_sole_proprietor" : "default";
+}
+
+export function createFiscalLedger(path: string, startMonth: number, currency: string, template = defaultTemplate(currency)) {
+  const year = ledgerFiscalYear(path, null, startMonth);
+  const { start } = getFiscalYearRange(year, startMonth);
+  return createEmptyLedger(currency, template, start);
+}
+
 /** Get the file name for a fiscal year */
-export function getFiscalYearFileName(year: number, directory: string): string {
+export function getFiscalYearFileName(year: number, directory: string, template?: LedgerTemplate): string {
   const folder = directory.trim().replace(/^\/+|\/+$/g, "");
-  return folder ? `${folder}/${year}.beancount` : `${year}.beancount`;
+  return `${folder ? folder + "/" : ""}${template === "household" ? "household/" : ""}${year}.beancount`;
 }
 
 /**
@@ -88,7 +99,7 @@ export function carryForward(
   }
 
   const directives: Directive[] = [
-    { type: "option", key: "operating_currency", value: currency },
+    ...bookHeader(currency, isHousehold(oldLedger)),
     ...accounts.map(
       (a): Directive => ({
         type: "open",

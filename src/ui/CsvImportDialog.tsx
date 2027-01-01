@@ -2,10 +2,14 @@
  * CsvImportDialog - Modal dialog for importing bank CSV files.
  */
 
+import type { DecisionClient } from "../ai/decisions";
+import { useClassification } from "./DecisionSuggestion";
+import { foodLabels, isFood } from "../core/posting-tags";
+import { isHousehold } from "../core/ledger";
 import * as React from "react";
 import { BankRule, rememberedRules, suggestAccounts } from "../core/suggestions";
 import { displayDate, showError } from "../store";
-import { t, tFormat, tAccount } from "../i18n";
+import { getLanguage, t, tFormat, tAccount } from "../i18n";
 import { LedgerData, AccountingSettings } from "../types";
 import {
   BANK_PRESETS,
@@ -19,6 +23,7 @@ import {
 
 
 interface CsvImportDialogProps {
+  decisions?: DecisionClient;
   ledger: LedgerData;
   path: string;
   rules: BankRule[];
@@ -30,11 +35,20 @@ interface CsvImportDialogProps {
 
 type Step = "file" | "preview";
 
-export function CsvImportDialog({ ledger, settings, path, rules, remember, onImport, onClose }: CsvImportDialogProps) {
+interface PreviewRow extends ParsedRow {
+  duplicate: boolean;
+  remember?: boolean;
+  suggestion?: string;
+  reviewed?: boolean;
+}
+
+export function CsvImportDialog({ ledger, settings, path, rules, remember, onImport, onClose, decisions }: CsvImportDialogProps) {
   const [step, setStep] = React.useState<Step>("file");
   const [presetId, setPresetId] = React.useState("generic");
   const [bankAccount, setBankAccount] = React.useState("");
-  const [rows, setRows] = React.useState<(ParsedRow & { duplicate: boolean; remember?: boolean; suggestion?: string })[]>([]);
+  const [rows, setRows] = React.useState<PreviewRow[]>([]);
+  const { run, pending, message } = useClassification(decisions, step);
+  const household = isHousehold(ledger);
   const [fileBuffer, setFileBuffer] = React.useState<ArrayBuffer | null>(null);
   const [error, setError] = React.useState("");
 
@@ -116,7 +130,25 @@ export function CsvImportDialog({ ledger, settings, path, rules, remember, onImp
   }
 
   function handleCounterpartChange(idx: number, account: string) {
-    setRows((prev) => prev.map((r, i) => i === idx ? { ...r, counterpartAccount: account, suggestion: undefined } : r));
+    setRows((prev) => prev.map((r, i) => i === idx
+      ? { ...r, counterpartAccount: account, suggestion: undefined, reviewed: true, foodTag: undefined } : r));
+  }
+
+  // Local rules, previously matched descriptions, duplicates and manual edits stay local.
+  const targets = decisions ? rows.filter(r => r.enabled && !r.duplicate && !r.reviewed && !r.suggestion &&
+    r.description.trim() && (r.withdrawal > 0 || r.deposit > 0)).slice(0, 20) : [];
+  function suggest() {
+    void run(targets.map(r => ({
+      date: r.date, description: r.description, kind: r.withdrawal > 0 ? "Expenses" : "Income",
+    })), answers => setRows(previous => previous.map(row => {
+      // Only apply to rows that are still selected and unchanged since the click.
+      const i = targets.indexOf(row);
+      if (i === -1) return row;
+      const choice = answers[i];
+      return choice ? {
+        ...row, reviewed: true, suggestion: "decision", counterpartAccount: choice.account, foodTag: choice.tag,
+      } : { ...row, reviewed: true, suggestion: "uncertain" };
+    })));
   }
 
   async function handleImport() {
@@ -170,6 +202,13 @@ export function CsvImportDialog({ ledger, settings, path, rules, remember, onImp
                   {rows.every((r) => r.enabled) ? t("import.deselectAll") : t("import.selectAll")}
                 </button>
               </div>
+              {decisions && (targets.length > 0 || message || pending) && <div className="accounting-decision">
+                {!!targets.length && <small>{tFormat("decision.csv", decisions.label)}</small>}
+                {(!!targets.length || pending) && <button className="accounting-btn accounting-btn-sm" disabled={pending} onClick={suggest}>
+                  {pending ? t("decision.busy") : tFormat("decision.batch", targets.length)}
+                </button>}
+                {message && <small role="status">{message}</small>}
+              </div>}
               <div className="accounting-import-preview">
                 <table className="accounting-table">
                   <thead>
@@ -211,6 +250,15 @@ export function CsvImportDialog({ ledger, settings, path, rules, remember, onImp
                             ))}
                           </select>
                           {row.suggestion && <small> {t("import." + row.suggestion)}</small>}
+                          {household && row.suggestion === "decision" && isFood(row.counterpartAccount) &&
+                            <select value={row.foodTag ?? ""} aria-label={tFormat("receipt.categoryTag", tAccount(row.counterpartAccount), i + 1)}
+                              onChange={e => {
+                                const foodTag = e.currentTarget.value;
+                                setRows(prev => prev.map((r, j) => j === i ? { ...r, foodTag } : r));
+                              }}>
+                              <option value="">{t("tags.untagged")}</option>
+                              {foodLabels(getLanguage() === "ja").map(tag => <option key={tag} value={tag}>#{tag}</option>)}
+                            </select>}
                           {row.description.trim() && <label className="accounting-remember">
                             <input type="checkbox" disabled={!row.enabled} checked={!!row.remember}
                               onChange={() => setRows(prev => prev.map((r, j) => j === i ? { ...r, remember: !r.remember } : r))} />

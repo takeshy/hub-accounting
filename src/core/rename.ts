@@ -5,6 +5,10 @@
 
 import { LedgerData, Transaction, Directive, Account } from "../types";
 import { refreshErrors } from "./ledger";
+import { validLink, validTag } from "./tags";
+import { postingTag, transactionTags, withPostingTag } from "./posting-tags";
+import { contribution, draw, mirrorId, splitId } from "./shared-expense";
+import { t } from "../i18n";
 
 /** Rename target type */
 export type RenameTarget = "account" | "tag" | "link" | "currency";
@@ -57,7 +61,7 @@ function collectCurrencyNames(ledger: LedgerData): Set<string> {
 function directiveHasTag(dir: Directive, tag: string): boolean {
   switch (dir.type) {
     case "transaction":
-      return dir.data.tags.includes(tag);
+      return transactionTags(dir.data).includes(tag);
     case "note":
     case "document":
       return dir.tags?.includes(tag) ?? false;
@@ -96,12 +100,9 @@ export function isValidAccountName(name: string): boolean {
   return true;
 }
 
-/**
- * Validate a new tag or link name.
- * Must be alphanumeric with hyphens, underscores, dots.
- */
+/** Validate a native Beancount marker name. */
 export function isValidTagLinkName(name: string): boolean {
-  return /^[A-Za-z0-9._-]+$/.test(name);
+  return validLink(name);
 }
 
 /**
@@ -120,6 +121,7 @@ export function isValidNewName(target: RenameTarget, name: string): boolean {
     case "account":
       return isValidAccountName(name);
     case "tag":
+      return validTag(name);
     case "link":
       return isValidTagLinkName(name);
     case "currency":
@@ -157,6 +159,15 @@ export function renameAccount(
 
   ensureUnique(ledger.accounts.map((acc) => replaceAccount(acc.name)), "account");
 
+  // A linked household category/payment is also recorded in a different file.
+  // A one-file rename would make its next edit fail the counterpart check.
+  for (const txn of ledger.transactions) {
+    if (txn.postings.some(p => replaceAccount(p.account) !== p.account &&
+        (mirrorId(txn) || (splitId(txn) && (p.account === draw || p.account === contribution))))) {
+      throw new Error(t("split.rename"));
+    }
+  }
+
   const countAccountChange = (name: string): string => {
     const replaced = replaceAccount(name);
     if (replaced !== name) changedCount++;
@@ -189,13 +200,14 @@ export function renameAccount(
         return { ...dir, account: countAccountChange(dir.account) };
       case "document":
         return { ...dir, account: countAccountChange(dir.account) };
-      case "transaction":
+      case "transaction": {
         const txn = dir.data;
         const newPostings = txn.postings.map((p) => ({
           ...p,
           account: countAccountChange(p.account),
         }));
         return { ...dir, data: { ...txn, postings: newPostings } };
+      }
       default:
         return dir;
     }
@@ -226,7 +238,7 @@ export function renameTag(
   oldName: string,
   newName: string
 ): RenameResult {
-  if (!isValidTagLinkName(newName)) {
+  if (!validTag(newName)) {
     throw new Error(`Invalid tag name: ${newName}`);
   }
 
@@ -239,24 +251,27 @@ export function renameTag(
     throw new Error(`Rename would create duplicate tag: ${newName}`);
   }
 
+  const renamed = new Map<string, Transaction>();
   const newTransactions: Transaction[] = ledger.transactions.map((txn) => {
-    const newTags = txn.tags.map((tag) => (tag === oldName ? newName : tag));
-    return { ...txn, tags: newTags };
+    const tags = txn.tags.map(tag => {
+      if (tag !== oldName) return tag;
+      changedCount++;
+      return newName;
+    });
+    const postings = txn.postings.map(p => {
+      if (!oldName || postingTag(p) !== oldName) return p;
+      changedCount++;
+      return withPostingTag(p, newName);
+    });
+    const result = { ...txn, tags, postings };
+    renamed.set(txn.id, result);
+    return result;
   });
 
   const newDirectives: Directive[] = ledger.directives.map((dir) => {
     switch (dir.type) {
-      case "transaction": {
-        const txn = dir.data;
-        const newTags = txn.tags.map((tag) => {
-          if (tag === oldName) {
-            changedCount++;
-            return newName;
-          }
-          return tag;
-        });
-        return { ...dir, data: { ...txn, tags: newTags } };
-      }
+      case "transaction":
+        return { ...dir, data: renamed.get(dir.data.id) ?? dir.data };
       case "note":
       case "document": {
         const newTags = dir.tags?.map((tag) => {
@@ -401,13 +416,14 @@ export function renameCurrency(
           currency: countCurrencyChange(dir.currency),
           targetCurrency: countCurrencyChange(dir.targetCurrency),
         };
-      case "transaction":
+      case "transaction": {
         const txn = dir.data;
         const newPostings = txn.postings.map((p) => ({
           ...p,
           currency: countCurrencyChange(p.currency),
         }));
         return { ...dir, data: { ...txn, postings: newPostings } };
+      }
       default:
         return dir;
     }
@@ -448,6 +464,6 @@ export function rename(
     case "currency":
       return renameCurrency(ledger, oldName, newName);
     default:
-      throw new Error(`Unknown rename target: ${target}`);
+      throw new Error("Unknown rename target");
   }
 }

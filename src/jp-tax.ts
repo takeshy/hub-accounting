@@ -2,13 +2,26 @@ import { localDate } from "./format";
 import { unzipSync } from "fflate";
 import type { RuleHost, WorkspaceFile } from "./ontology";
 import { validateOntology } from "onto-ts";
-import { JP_TAX_PREFIX } from "./core/rule-entry";
+import { JP_TAX_PREFIX, taxFolder, taxNotePaths, taxTopics } from "./core/rule-entry";
 import { subjectConcepts } from "./core/rule-check";
 
 const repo = "takeshy/jp-tax-okf";
 const assetName = "jp-tax-okf-ontology.zip";
 const folder = "jp-tax-okf";
 export const ontology = folder + "/ontology.md";
+const definitions = new Set(Object.values(taxNotePaths));
+const required = [
+  "index.md", "log.md", "LICENSE", "concepts/index.md", "computations/index.md", "sources/index.md",
+  "references/data/taiyo-nensu.json", "references/data/teigaku-shokyakuritsu.json",
+].map(name => taxFolder + "/" + name);
+
+function allowedFile(path: string) {
+  if (definitions.has(path) || required.includes(path)) return true;
+  if (!path.startsWith(taxFolder + "/")) return false;
+  const relative = path.slice(taxFolder.length + 1);
+  return /^(?:sources|concepts(?:\/(?:aoiro|genka-shokyaku))?|computations)\/[a-z0-9-]+\.md$/.test(relative)
+    && !/\/(?:con|prn|aux|nul|com\d|lpt\d)\.md$/.test(relative);
+}
 const maxZip = 4 * 1024 * 1024;
 const maxText = 12 * 1024 * 1024;
 const releaseTag = /^ontology-v\d{1,8}\.\d{1,8}\.\d{1,8}$/;
@@ -26,13 +39,45 @@ async function sha256(data: ArrayBuffer) {
   return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("");
 }
 
+function checkTopics(texts: Map<string, string>) {
+  if (!required.every(name => texts.has(name))) {
+    throw new Error("jp-tax-okf の配布ファイルが不足しています。");
+  }
+  const index = taxFolder + "/sources/index.md";
+  const referenced = new Set<string>([index]);
+  for (const [, name] of texts.get(index)!.matchAll(/\]\(([a-z0-9-]+\.md)\)/g)) {
+    const path = taxFolder + "/sources/" + name;
+    if (!texts.has(path)) throw new Error(`出典の目次にある「${path}」がありません。`);
+    referenced.add(path);
+  }
+  for (const subject of taxTopics) {
+    const path = taxNotePaths[subject];
+    const result = validateOntology(texts.get(path) ?? "", { lang: "ja" });
+    const subjects = result.ok ? subjectConcepts(result.schema) : [];
+    if (!result.ok || result.schema.prefix !== JP_TAX_PREFIX || !result.schema.sources.size
+        || subjects.length !== 1 || subjects[0] !== subject) {
+      throw new Error(`配布 ZIP の「${path}」が見つからないか、定義が不正です。`);
+    }
+    for (const { resource } of result.schema.sources.values()) {
+      if (!resource || resource === index || !referenced.has(resource)) {
+        throw new Error(`「${path}」に必要な出典がありません。`);
+      }
+    }
+  }
+  for (const path of texts.keys()) {
+    if (path.startsWith(taxFolder + "/sources/") && !referenced.has(path))
+      throw new Error("配布 ZIP に未参照の出典があります。");
+  }
+  return texts;
+}
+
 function unpack(bytes: ArrayBuffer) {
   const seen = new Set<string>();
   let total = 0;
   const files = unzipSync(new Uint8Array(bytes), {
     filter({ name, originalSize }) {
       total += originalSize;
-      if (!/^jp-tax-okf\/(?:(?:index|log|ontology)\.md|LICENSE|sources\/[a-z0-9-]+\.md)$/.test(name)
+      if ((!allowedFile(name) && !/^jp-tax-okf\/(?:(?:index|log|ontology)\.md|LICENSE|sources\/[a-z0-9-]+\.md)$/.test(name))
           || seen.has(name) || seen.size >= 256 || !originalSize || total > maxText) {
         throw new Error("配布 ZIP に想定外のファイルがあります。");
       }
@@ -42,6 +87,9 @@ function unpack(bytes: ArrayBuffer) {
   });
   const decode = new TextDecoder("utf-8", { fatal: true });
   const texts = new Map(Object.entries(files).map(([path, data]) => [path, decode.decode(data)]));
+  const bundled = [...texts.keys()].filter(name => name.startsWith(taxFolder + "/"));
+  if (bundled.length === texts.size) return checkTopics(texts);
+  if (bundled.length) throw new Error("配布 ZIP に想定外のファイルがあります。");
   const result = validateOntology(texts.get(ontology) ?? "", { lang: "ja" });
   if (!result.ok || result.schema.prefix !== JP_TAX_PREFIX || !subjectConcepts(result.schema).length
       || !result.schema.sources.size || !["index.md", "log.md", "LICENSE"].every(name => texts.has(folder + "/" + name))) {
@@ -103,7 +151,7 @@ interface Change {
 }
 
 async function inventory({ drive }: RuleHost) {
-  return drive.searchFiles ? drive.searchFiles(folder + "/") : drive.listFiles(folder);
+  return drive.searchFiles ? drive.searchFiles(folder + "/") : drive.listFiles();
 }
 
 function destination(files: WorkspaceFile[], path: string) {
@@ -123,7 +171,7 @@ async function install(api: RuleHost, archive?: File) {
   const digest = (text: string) => sha256(new TextEncoder().encode(text.replace(/\r\n/g, "\n")).buffer);
   // After a manual ZIP update the host may still be serving an older archive.
   // Check a complete installation directly when the published digest is unchanged.
-  if (!archive && previous?.tag === tag && previous.digest === asset.digest && previous.hashes?.[ontology]) {
+  if (!archive && previous?.tag === tag && previous.digest === asset.digest && (previous.hashes?.[ontology] || previous.hashes?.[taxNotePaths.Asset])) {
     const installed = Object.keys(previous.hashes).map(path => destination(files, path));
     if (installed.every(file => !!file)) {
       for (const file of installed) {
@@ -159,7 +207,7 @@ async function install(api: RuleHost, archive?: File) {
     }
   };
   try {
-    changes.sort((a, b) => Number(a.path === ontology) - Number(b.path === ontology));
+    changes.sort((a, b) => Number(a.path === ontology || definitions.has(a.path)) - Number(b.path === ontology || definitions.has(b.path)));
     for (const { path, text, existing } of changes) {
       if (existing) {
         const { file, before } = existing;
@@ -221,7 +269,8 @@ export class JpTaxInstaller {
     const state = this.state;
     if (state.pending) return;
     try {
-      const file = destination(await inventory(this.api), ontology);
+      const files = await inventory(this.api);
+      const file = destination(files, taxNotePaths.Asset) ?? destination(files, ontology);
       const record = file ? await this.api.storage.get("jpTax") as JpTaxInstallation : undefined;
       if (this.state === state) this.publish({ ...state, installed: !!file, record });
     } catch (error) {
